@@ -22,6 +22,19 @@ cmap-formats: broken format 2  2000 fonts, 2784679 questions,  65504 of them map
 cmap-formats: broken format 8  2000 fonts,  651666 questions,  20785 of them mapped: 513 kept by both, 1408 refused by both, 79 with no entry: 0 mismatched
 cmap-formats: broken format 10 2000 fonts,  488906 questions,   9120 of them mapped: 445 kept by both, 1412 refused by both, 143 with no entry: 0 mismatched
 cmap-formats: cmap_fmt_diff: PASS
+kern-format2: HarfBuzz 15.0.0
+kern-format2: sound  800 fonts (430 Microsoft, 370 Apple), 301164 pairs, 39199 of them kerned: 0 differ
+kern-format2: broken 2400 fonts, 482744 pairs, 8513 HarfBuzz answers and rekha does not: 0 mismatched
+kern-format2:   a cell                       99410 pairs,     0 of them HarfBuzz's
+kern-format2:   an offset into the header    27452 pairs,  1007 of them HarfBuzz's
+kern-format2:   inside a class table           864 pairs,   271 of them HarfBuzz's
+kern-format2:   no row width                  6882 pairs,  1930 of them HarfBuzz's
+kern-format2:   not a column of the row       4047 pairs,   557 of them HarfBuzz's
+kern-format2:   not a row                    17097 pairs,  4748 of them HarfBuzz's
+kern-format2:   outside a class table       169562 pairs,     0 of them HarfBuzz's
+kern-format2:   past the end                  2823 pairs,     0 of them HarfBuzz's
+kern-format2:   the subtable is short       154607 pairs,     0 of them HarfBuzz's
+kern-format2: kern_f2_diff: PASS
 hint-unit-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 39 fonts, 167 programs (33 composite rows), 9208 lines, 699812 bytes (cap 900000), lint --strict and fmt clean
 hint-unit-vectors: programs/hint_unit_vectors.cyr is what the reference answers
 hint-glyph-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 31 glyphs, 233 rows, 5372 points, 4545 lines, lint --strict and fmt clean
@@ -38,9 +51,9 @@ hint-face: ppem 18: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite:
 hint-face: ppem 24: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
 hint-face: ppem 32: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
 hint-face: ppem 48: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
-corpus-fonts: corpus: 27 fonts verified
+corpus-fonts: corpus: 28 fonts verified
 corpus-outlines: FreeType 2.14.3
-corpus-outlines: 18 faces, 46968 characters, 58435 glyphs, 3382463 points: 0 mismatches
+corpus-outlines: 19 faces, 47160 characters, 58630 glyphs, 3389834 points: 0 mismatches
 corpus-outlines:   known differences applied: 9252 glyphs without a closing point, 290 scaled components at 1/64 unit, 0 fractional charstrings against fontTools
 corpus-hinting: # 12 hinted TrueType faces under build/corpus at ppems 9,12,13,20 (strict)
 corpus-hinting: 12 faces, 110304 loads: 109420 agree, 0 differ, 0 refused, 884 refused where FreeType's pedantic mode also fails, 0 FreeType does not load; 0 faces not compared
@@ -51,6 +64,9 @@ corpus-woff2: 8 with a transformed glyf, 0 with a transformed hmtx; reference SF
 corpus-kern: 3 fonts, 31823 pairs: 31823 identical, 0 mismatched
 corpus-kern: 3 of 3 fonts have a SINGLE applicable subtable (parse against parse, no rule between)
 corpus-kern: absent-pair probes: 1500 correctly 0, 0 wrong
+corpus-kern-f2: HarfBuzz 15.0.0
+corpus-kern-f2: files  1 with a format 2 subtable, 38025 pairs, 349 of them kerned: 0 differ
+corpus-kern-f2: kern_f2_diff: PASS
 corpus-gpos: 14 fonts, 113400 pairs: 113400 identical, 0 mismatched
 corpus-gpos: 20624 of those pairs carry a non-zero kern; the rest prove the misses
 corpus-gpos: subtables seen: 25 PairPos format 1, 70 format 2, 34 behind an extension lookup

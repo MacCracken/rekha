@@ -136,6 +136,9 @@ def main(argv):
             f = TTFont(p, fontNumber=0, lazy=True)
             if "kern" not in f:
                 continue
+            if any(getattr(s, "format", 0) == 2 for s in f["kern"].kernTables):
+                skipped.append((p, "it has a format 2 subtable, which fontTools does not read: kern_f2_diff.py's"))
+                continue
             want, napp = expected(f)
             ng = len(f.getGlyphOrder())
             f.close()

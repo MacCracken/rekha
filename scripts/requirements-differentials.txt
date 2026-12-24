@@ -1,7 +1,9 @@
-# The Python the reference comparisons need (1.2.1), for pip --require-hashes: fontTools, and brotli for
-# scripts/woff2_diff.py. rekha itself depends on neither. Installed by scripts/ci-differentials.sh's
-# callers, never by a build. The hashes are PyPI's for these versions: the pure-Python fontTools wheel, and
-# the x86_64 Linux wheels of CPython 3.12 - 3.15.
+# The Python the reference comparisons need (1.2.1), for pip --require-hashes: fontTools; brotli for
+# scripts/woff2_diff.py; and uharfbuzz (HarfBuzz 15.0.0, 1.2.5) for scripts/kern_f2_diff.py, since FreeType
+# and fontTools read no `kern` format 2. rekha itself depends on none of them. Installed by
+# scripts/ci-differentials.sh's callers, never by a build. The hashes are PyPI's for these versions: the
+# pure-Python fontTools wheel, and the x86_64 Linux wheels of CPython 3.12 - 3.15 (one uharfbuzz wheel
+# serves them all).
 fonttools==4.69.1 \
     --hash=sha256:b5d90b9fac1989a85661c3e4b2a9d482f98b62b7fdc817178f117a26e7329118 \
     --hash=sha256:845682da756e7d04f194778a9bdde667f34ab12da9d51068fbc752043d125150 \
@@ -13,3 +15,5 @@ brotli==1.2.1 \
     --hash=sha256:264fd5b200f6f6170cb551a4b9fcaabf8aa846ddaefe72db4d5f49f9d3743df9 \
     --hash=sha256:a998857af4fcd19920bdf5f30f0f1a23f38472a703d33e49168cd4fd32438377 \
     --hash=sha256:f00ff4b56caf151365c77988eb85a4a71eb26fe63047d4084d5614e06d65e3cf
+uharfbuzz==0.57.0 \
+    --hash=sha256:72b5251e81fbde5e398ecd5d618c521be8cfde42f281d569e47ab9c9a5e669fe

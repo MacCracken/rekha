@@ -19,8 +19,10 @@ against is pinned by sha256 in this repository:
 
 - **FreeType 2.14.3**, built from its release tarball by `scripts/ci-build-freetype.sh`, never a
   distribution's package. `scripts/ftlib.py` finds that build on any machine.
-- **fontTools and brotli**, `scripts/requirements-differentials.txt`, installed with `--require-hashes`.
-- **27 fonts, 11 MB**, `scripts/corpus.txt`: digest, licence, and a URL that names a commit or a
+- **fontTools and brotli**, and since 1.2.5 **HarfBuzz** through `uharfbuzz`, for `kern` format 2, which
+  neither FreeType nor fontTools reads: `scripts/requirements-differentials.txt`, installed with
+  `--require-hashes`.
+- **27 fonts, 11 MB** (28 since 1.2.5), `scripts/corpus.txt`: digest, licence, and a URL that names a commit or a
   published version. They are downloaded, not committed.
 
 A check passes when it exits 0 **and** prints the exact totals `scripts/differentials.expected` gives
@@ -35,7 +37,7 @@ it. The workflow gates neither a pull request nor a release.
   commit. That is the review.
 - **Negative** — a URL can go away. The digest still says which file it was; the weekly run is what
   notices.
-- **Neutral** — 27 fonts are not 2,000. The sweeps over an installed set stay, by hand, for a release
+- **Neutral** — 28 fonts are not 2,000. The sweeps over an installed set stay, by hand, for a release
   that changes a reader, and a new refusal is still measured against them first.
 
 ## Alternatives considered

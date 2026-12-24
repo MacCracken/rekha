@@ -1218,6 +1218,81 @@ fn t_uvs(): i64 {
     return 0;
 }
 
+# 1.2.5 `kern` format 2 at EOF: one Microsoft subtable that is the file's last bytes, whole and then a
+# byte short, ending with its right class table and (`last`) with its array. Glyphs 0 1 2 are in rows
+# 1 0 2 and in columns 1 0 2; row 1 is 0 -40 25 and row 2 is 0 0 -300. It takes maxp's entry.
+fn kern_eof(len0, last, cut): i64 {
+    var b: i64[8];                     # written here first: its tail may be past EOF
+    memset(&b, 0, 64);
+    var tlen = 4 + 14 + 18 + 10 + 10;
+    var left = 14 + 18;
+    var arr = 14;
+    if (last != 0) {
+        left = 14;
+        arr = 14 + 20;
+    }
+    put_u16(&b, 2, 1);
+    put_u16(&b, 6, tlen - 4);
+    put_u16(&b, 8, 0x0201);
+    put_u16(&b, 10, 6);
+    put_u16(&b, 12, left);
+    put_u16(&b, 14, left + 10);
+    put_u16(&b, 16, arr);
+    var s = &b + 4;
+    put_u16(s, left + 2, 3);
+    put_u16(s, left + 4, arr + 6);
+    put_u16(s, left + 6, arr);
+    put_u16(s, left + 8, arr + 12);
+    put_u16(s, left + 12, 3);
+    put_u16(s, left + 14, 2);
+    put_u16(s, left + 18, 4);
+    put_u16(s, arr + 8, 65536 - 40);
+    put_u16(s, arr + 10, 25);
+    put_u16(s, arr + 16, 65536 - 300);
+    fb_build(g_fb);
+    put_u32(g_fb, 12 + HB_E_MAXP * 16, REKHA_TAG_KERN);
+    var len = fb_to_eof(g_fb, len0, HB_E_MAXP, tlen - cut);
+    memcpy(g_fb + len0, &b, tlen - cut);
+    return len;
+}
+
+fn t_kern(): i64 {
+    g_sec = "1.2.5 kern format 2 at EOF";
+    fb_reset();
+    fb_triangle();
+    fb_triangle();
+    fb_triangle();
+    var len0 = fb_build(g_fb);
+    var last = 0;
+    while (last < 2) {
+        var f = hb_corpus(g_fb, kern_eof(len0, last, 0));
+        check(rekha_kern_table_pair(f, 0, 0), 0 - 40);
+        check(rekha_kern_table_pair(f, 0, 2), 25);
+        check(rekha_kern_table_pair(f, 2, 2), 0 - 300);
+        check(rekha_kern_table_pair(f, 1, 2), 0);
+        check(rekha_kern_table_pair(f, 2, 3), 0);
+        check(rekha_kern_table_pair(f, 3, 2), 0);
+        # a byte short: the class table is not whole and nothing kerns, or one value is not there
+        f = hb_corpus(g_fb, kern_eof(len0, last, 1));
+        check(rekha_kern_present(f), 1);
+        check(rekha_kern_table_pair(f, 0, 0), 0 - 40 * last);
+        check(rekha_kern_table_pair(f, 2, 2), 0);
+        # every field of the subtable at the most a u16 can say: rowWidth, the offsets, the counts and
+        # the class values then name bytes far past the file
+        var o = 10;
+        while (o < 4 + 52) {
+            var len = kern_eof(len0, last, 0);
+            put_u16(g_fb, len0 + o, 65535);
+            f = hb_corpus(g_fb, len);
+            check(rekha_kern_present(f), 1);
+            if (o <= 16) { check(rekha_kern_table_pair(f, 0, 0), 0); }
+            o = o + 2;
+        }
+        last = last + 1;
+    }
+    return 0;
+}
+
 # R-20: a table overlapping the offset table / directory is invalid; offset == dir_end is allowed.
 fn t_r20(): i64 {
     g_sec = "R-20 directory overlap";
@@ -1698,6 +1773,7 @@ fn main(): i64 {
     t_cmap();
     t_cmap_fmt();
     t_uvs();
+    t_kern();
     t_r20();
     t_prefix();
     t_pointmatch();

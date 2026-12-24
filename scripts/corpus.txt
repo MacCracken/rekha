@@ -5,10 +5,11 @@
 # is one that allows use and redistribution, read from the project's licence file and the font's own
 # name table. URLs name a commit or a published package version, never a branch.
 #
-# 27 files, 11258788 bytes. What each group is for:
+# 28 files, 11292904 bytes. What each group is for:
 #   .otf    CFF outlines: name-keyed, and one CID-keyed face whose cmap has a format 14 table (Noto Sans JP)
 #   .ttf    glyf outlines and real hinting programs from separate foundries and tools; kern format 0 in
-#           DejaVu Sans, PT Serif and Ubuntu; side bearings off xMin in DejaVu; scaled components in Amiri
+#           DejaVu Sans, PT Serif and Ubuntu, and format 2 in Jellee Roman, which HarfBuzz tests with
+#           (e39391c7….ttf, 1.2.5); side bearings off xMin in DejaVu; scaled components in Amiri
 #   .woff2  other people's encoders, over glyf (transformed) and CFF
 # scripts/ci-fetch-corpus.sh downloads and verifies them. After a change here, the totals in
 # scripts/differentials.expected move with it.
@@ -26,6 +27,7 @@ e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1 OFL-1.1        
 d0332f52868370fd83ae7fa46470f90c8f2eab2fcf12bc4f88080b340c95a830 OFL-1.1        https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_Main-Regular.ttf
 f57e95ff9dc85691a3b2e193f2028db36f6663939a46c0fc4f286d618b80b7ce OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ptserif/PT_Serif-Web-Italic.ttf
 192afd78f0f54a3c69eaf02d43f4d9a821e9d6110e41d3d25d61a7385cd580e4 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/TTF/SourceSans3-It.ttf
+299d0f1c7a297724cc5eec72a89fd6857532a983ac649130fd0ac128b6500b8b OFL-1.1        https://cdn.jsdelivr.net/gh/harfbuzz/harfbuzz@ed51d202cfd0c29372d3ee056eb0dc715688a410/test/shape/data/in-house/fonts/e39391c77a6321c2ac7a2d644de0396470cd4bfe.ttf
 5942266ed398b155d7dc23e36833e7ec6be988f2439bdbeb8ef1bede808eaa91 OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/tinos/Tinos-Italic.ttf
 875d776e7f33c50b1d1b594791da0eba9865648f232f08bcba00bba9dfa01d96 UFL-1.0        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ufl/ubuntu/Ubuntu-BoldItalic.ttf
 7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954 Bitstream-Vera https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf

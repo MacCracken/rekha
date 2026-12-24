@@ -9,11 +9,15 @@
 #
 # ⛔ GROUP E IS THE ONE WITH TEETH. A MINIMUM subtable's value is a FLOOR on a pair's spacing, not
 # an adjustment to it, and a decoder that adds it anyway turns a minimum into a visible gap. So are
-# cross-stream and vertical subtables skipped, and format 2, which rekha does not read.
+# cross-stream and vertical subtables skipped, and Apple's formats 1 and 3, which rekha does not read.
+#
+# ⭐ GROUPS J ARE FORMAT 2 (1.2.5), whose class values are byte offsets the font wrote: every one is
+# tried pointing into the header, before the array, half-way into a value and past the end.
 #
 # Exit code = failed checks; each failure prints its number, group, got and want.
 
 include "programs/prelude.cyr"
+include "lib/mmap.cyr"                 # mmap_anon / cyr_munmap, for the guard page
 
 var g_fails = 0;
 var g_n = 0;
@@ -153,6 +157,63 @@ fn put_f0(at, sub): i64 {
     return 8 + n * 6;
 }
 
+# ── the format 2 body (1.2.5) ─────────────────────────────
+# Left glyphs 10 .. 13 are in rows 1 0 2 1, right glyphs 20 .. 22 in columns 1 0 2:
+#
+#               column 0   column 1   column 2
+#       row 0       0          0          0
+#       row 1       0        -37         25
+#       row 2       0          0       -300
+#
+# ⛔ THE CLASS VALUES ARE WRITTEN AS OFFSETS: a row's is where it starts in the subtable, a column's how
+# many bytes along the row it is.
+var o_f2 = 0;           # bit s: subtable s is format 2
+var o_f2last = 0;       # the array after the class tables, not before them
+var o_f2odd = 0;        # ...and at an odd offset, a byte further on
+var g_s = 0;            # where the last format 2 subtable put is, and its parts from there
+var g_shdr = 0;
+var g_slen = 0;
+var g_arr = 0;
+var g_left = 0;
+var g_right = 0;
+
+fn put_f2(at, hdr): i64 {
+    g_s = at;
+    g_shdr = hdr;
+    g_slen = hdr + 8 + 18 + 12 + 10;
+    g_arr = hdr + 8;
+    g_left = g_arr + 18;
+    if (o_f2last != 0) {
+        g_left = hdr + 8;
+        g_arr = g_left + 22;
+    }
+    if (o_f2odd != 0) {
+        g_left = hdr + 8;
+        g_arr = g_left + 23;
+        g_slen = g_slen + 1;
+    }
+    g_right = g_left + 12;
+    pu16(at + hdr, 6);                                   # rowWidth
+    pu16(at + hdr + 2, g_left);
+    pu16(at + hdr + 4, g_right);
+    pu16(at + hdr + 6, g_arr);
+    pu16(at + g_left, 10);
+    pu16(at + g_left + 2, 4);
+    pu16(at + g_left + 4, g_arr + 6);
+    pu16(at + g_left + 6, g_arr);
+    pu16(at + g_left + 8, g_arr + 12);
+    pu16(at + g_left + 10, g_arr + 6);
+    pu16(at + g_right, 20);
+    pu16(at + g_right + 2, 3);
+    pu16(at + g_right + 4, 2);
+    pu16(at + g_right + 6, 0);
+    pu16(at + g_right + 8, 4);
+    pu16(at + g_arr + 6 + 2, (0 - 37) & 65535);
+    pu16(at + g_arr + 6 + 4, 25);
+    pu16(at + g_arr + 12 + 4, (0 - 300) & 65535);
+    return g_slen - hdr;
+}
+
 fn put_kern(at): i64 {
     var hdr = 6;
     if (o_apple != 0) { hdr = 8; }
@@ -168,7 +229,14 @@ fn put_kern(at): i64 {
     var s = 0;
     while (s < o_nsub) {
         var sat = at + p;
-        var body = put_f0(sat + hdr, s);
+        var fmt = o_fmt;
+        var body = 0;
+        if (((o_f2 >> s) & 1) != 0) {
+            fmt = 2;
+            body = put_f2(sat, hdr);
+        } else {
+            body = put_f0(sat + hdr, s);
+        }
         var slen = hdr + body;
         if (o_badlen != 0 && (o_badsub < 0 || s == o_badsub)) { slen = hdr - 1; }
         slen = slen + o_overlen;
@@ -179,12 +247,12 @@ fn put_kern(at): i64 {
             if ((o_cov & 4) != 0) { acov = acov + 64; }       # CROSS_STREAM
             if (o_avar2nd != 0 && s == 1) { acov = acov + 32; }   # VARIATION
             store8(FB + sat + 4, acov);
-            store8(FB + sat + 5, o_fmt);
+            store8(FB + sat + 5, fmt);
             pu16(sat + 6, 0);
         } else {
             pu16(sat, 0);
             pu16(sat + 2, slen & 65535);                      # modulo 65,536, as real fonts store it
-            pu16(sat + 4, (o_fmt << 8) | o_cov);
+            pu16(sat + 4, (fmt << 8) | o_cov);
         }
         p = p + hdr + body;
         s = s + 1;
@@ -266,6 +334,9 @@ fn opts_reset(): i64 {
     o_wide = 0;
     o_widesub = 0;
     o_shortpairs = 0;
+    o_f2 = 0;
+    o_f2last = 0;
+    o_f2odd = 0;
     return 0;
 }
 
@@ -275,6 +346,16 @@ fn openf(): i64 {
     build();
     g_f = rekha_font_open(FB, g_flen);
     return g_f;
+}
+
+# Declare the `kern` table `n` bytes long in the font's directory.
+fn kern_len(n): i64 {
+    var i = 0;
+    while (i < rekha_rd_u16(FB, 4)) {
+        if (rekha_rd_u32(FB, 12 + i * 16) == REKHA_TAG_KERN) { pu32(12 + i * 16 + 12, n); }
+        i = i + 1;
+    }
+    return 0;
 }
 
 fn all_five(scale): i64 {
@@ -412,12 +493,19 @@ fn t_skip(): i64 {
     o_cov = 0;
     check(openf() != 0, 1);
     check(rekha_kern_pair(g_f, 1, 2), 0);
-    # ⚠ format 2 is not read, and a font carrying one alongside a format 0 still kerns from the
-    # format 0. Here it is the only subtable, so nothing does.
-    opts_reset();
-    o_fmt = 2;
-    check(openf() != 0, 1);
-    check(rekha_kern_pair(g_f, 1, 2), 0);
+    # a format rekha does not read, over a body that would answer as format 0: Apple's state machine
+    # (1) and byte-indexed classes (3), and one nobody has defined
+    var i = 0;
+    while (i < 6) {
+        opts_reset();
+        o_apple = i & 1;
+        o_fmt = 1;
+        if (i >= 2) { o_fmt = 3; }
+        if (i >= 4) { o_fmt = 4; }
+        check(openf() != 0, 1);
+        all_five(0);
+        i = i + 1;
+    }
     # ...and a skipped subtable does not stop the walk: two subtables, the first minimum
     opts_reset();
     o_nsub = 2;
@@ -535,11 +623,7 @@ fn t_long(): i64 {
     # ⛔ ...but the pairs must be in the TABLE: one byte short of the last one and there are none
     opts_reset();
     check(openf() != 0, 1);
-    var i = 0;
-    while (i < rekha_rd_u16(FB, 4)) {
-        if (rekha_rd_u32(FB, 12 + i * 16) == REKHA_TAG_KERN) { pu32(12 + i * 16 + 12, g_kernlen - 1); }
-        i = i + 1;
-    }
+    kern_len(g_kernlen - 1);
     g_f = rekha_font_open(FB, g_flen);
     check(g_f != 0, 1);
     check(rekha_kern_present(g_f), 1);
@@ -561,6 +645,285 @@ fn t_long(): i64 {
     pu16(g_kern + 4 + 255 * 44 + 2, 43);
     g_f = rekha_font_open(FB, g_flen);
     check(rekha_kern_pair(g_f, 1, 2), 0);                # ...by what it declares
+    return 0;
+}
+
+# ── J) format 2, the class table (1.2.5) ──────────────────────────
+fn f2_want(l, r): i64 {
+    if ((l == 10 || l == 13) && r == 20) { return 0 - 37; }
+    if ((l == 10 || l == 13) && r == 22) { return 25; }
+    if (l == 12 && r == 22) { return 0 - 300; }
+    return 0;
+}
+
+# How many of the pairs around the two class tables answer anything but the drawing above, `on` or 0.
+fn f2_bad(on): i64 {
+    var bad = 0;
+    var l = 8;
+    while (l < 25) {
+        var r = 8;
+        while (r < 25) {
+            if (rekha_kern_pair(g_f, l, r) != f2_want(l, r) * on) { bad = bad + 1; }
+            r = r + 1;
+        }
+        l = l + 1;
+    }
+    return bad;
+}
+
+# One format 2 font: Apple's form or Microsoft's, the array first or last, alone in the table.
+fn f2_open(apple, last): i64 {
+    opts_reset();
+    o_apple = apple;
+    o_f2 = 1;
+    o_f2last = last;
+    check(openf() != 0, 1);
+    return 0;
+}
+
+# The pair (10, 20), with the u16 at `off` in the subtable saying `v`.
+fn f2_with(off, v): i64 {
+    var old = rekha_rd_u16(FB, g_s + off);
+    pu16(g_s + off, v);
+    var k = rekha_kern_pair(g_f, 10, 20);
+    pu16(g_s + off, old);
+    return k;
+}
+
+fn t_f2(): i64 {
+    g_group = "J format 2";
+    var k = 0;
+    while (k < 4) {
+        f2_open(k & 1, k >> 1);
+        check(rekha_kern_present(g_f), 1);
+        check(f2_bad(1), 0);
+        check(rekha_kern_pair(g_f, 10, 20), 0 - 37);
+        check(rekha_kern_pair(g_f, 12, 22), 0 - 300);
+        # ⛔ rowWidth: a row is a whole number of them into the array, and a column is inside one. HarfBuzz
+        # does not read the field, and answers -37 to each of these.
+        check(f2_with(g_shdr, 0), 0);
+        check(f2_with(g_shdr, 2), 0);                    # column 1 is past the row's end
+        check(f2_with(g_shdr, 3), 0);                    # not a whole number of values
+        check(f2_with(g_shdr, 4), 0);                    # row 1 is a row and a half in
+        check(f2_with(g_shdr, 12), 0);
+        check(f2_with(g_shdr, 65534), 0);
+        check(f2_with(g_shdr, 65535), 0);
+        # ⛔ an offset into the subtable's own header is not one, and neither is one past its end
+        var body = g_shdr + 8;
+        var e = 2;
+        while (e < 8) {
+            check(f2_with(g_shdr + e, 0), 0);
+            check(f2_with(g_shdr + e, g_shdr), 0);
+            check(f2_with(g_shdr + e, body - 2), 0);
+            check(f2_with(g_shdr + e, body - 1), 0);
+            check(f2_with(g_shdr + e, g_slen - 3), 0);
+            check(f2_with(g_shdr + e, 65535), 0);
+            e = e + 2;
+        }
+        # ...even where the bytes there would do: the four fields read as a class table put glyph 7 in row
+        # 0, whose column 1 now holds a value; and an array two rows early still has row 1 in it
+        pu16(g_s + g_arr + 2, 55);
+        check(f2_with(g_left + 4, g_arr), 55);
+        pu16(g_s + g_shdr + 2, g_shdr);
+        check(rekha_kern_pair(g_f, 7, 20), 0);
+        pu16(g_s + g_shdr + 2, g_left);
+        pu16(g_s + g_arr + 2, 0);
+        check(f2_with(g_shdr + 6, g_arr - 12), 0 - 37 * (k >> 1));
+        check(f2_with(g_shdr + 6, g_arr - 6), 0 - 37 * (k >> 1));
+        pu16(g_s + g_shdr + 6, body - 1);                # an array from the header's last byte, rows and all
+        check(f2_with(g_left + 4, body + 5), 0);
+        pu16(g_s + g_shdr + 6, g_arr);
+        # a class table that ends with the subtable is whole, and one glyph more is not: even a pair
+        # whose own two values are there answers 0. ⚠ With the array last such a table covers the array
+        # too, so nothing in it is a value.
+        var ends = 0 - 37 * (1 - (k >> 1));
+        var room = (g_slen - g_left - 4) / 2;
+        check(f2_with(g_left + 2, room), ends);
+        check(f2_with(g_left + 2, room + 1), 0);
+        room = (g_slen - g_right - 4) / 2;
+        check(f2_with(g_right + 2, room), ends);
+        check(f2_with(g_right + 2, room + 1), 0);
+        check(f2_with(g_left + 2, 65535), 0);
+        check(f2_with(g_left + 2, 0), 0);
+        check(f2_with(g_right + 2, 0), 0);
+        # ⛔ a row before the array is not a row, by whole rows or not. ⚠ 6 is what Microsoft's text would
+        # store here: it counts rows from the array.
+        check(f2_with(g_left + 4, 6), 0);
+        check(f2_with(g_left + 4, g_arr - 2), 0);
+        check(f2_with(g_left + 4, g_arr - 6), 0);
+        # a column past the row's end is not in the next row: from row 0, 8 would be row 1's -37
+        pu16(g_s + g_right + 4, 8);
+        check(rekha_kern_pair(g_f, 11, 20), 0);
+        pu16(g_s + g_right + 4, 6);
+        check(rekha_kern_pair(g_f, 11, 20), 0);
+        # half-way into a value, or into a row
+        check(f2_with(g_right + 4, 1), 0);
+        check(f2_with(g_right + 4, 3), 0);
+        check(f2_with(g_left + 4, g_arr + 7), 0);
+        check(f2_with(g_left + 4, g_arr + 8), 0);
+        pu16(g_s + g_right + 4, 1);                      # ...and two halves are not a whole
+        check(f2_with(g_left + 4, g_arr + 7), 0);
+        pu16(g_s + g_right + 4, 2);
+        # rows past the last: 3 and 5 are the two class tables, or past the subtable's end
+        check(f2_with(g_left + 4, g_arr + 18), 0);
+        check(f2_with(g_left + 4, g_arr + 30), 0);
+        pu16(g_s + g_left + 4, g_arr + 24);              # row 4, column 2: the left table's last value
+        check(rekha_kern_pair(g_f, 10, 22), 0);
+        pu16(g_s + g_left + 4, g_arr + 6);
+        check(f2_with(g_left + 4, 65535), 0);
+        check(f2_with(g_right + 4, 65534), 0);
+        pu16(g_s + g_left + 4, g_arr + 18);
+        check(rekha_kern_pair(g_f, 10, 21), 0);
+        pu16(g_s + g_left + 4, g_arr + 6);
+        # ⚠ row 0 and column 0 should hold 0s, and a value there is read, as HarfBuzz reads it: the array's
+        # first, which with the array last follows a class table to the byte
+        pu16(g_s + g_arr, 9);
+        pu16(g_s + g_arr + 6, 8);
+        check(rekha_kern_pair(g_f, 11, 21), 9);
+        check(rekha_kern_pair(g_f, 10, 21), 8);
+        check(rekha_kern_pair(g_f, 9, 21), 0);           # a glyph outside a class table stays outside
+        k = k + 1;
+    }
+    # both class tables a byte early, over the last byte of the array: only the value there is lost
+    f2_open(0, 0);
+    k = 0;
+    while (k < 22) {
+        store8(FB + g_s + g_left + k - 1, load8(FB + g_s + g_left + k));
+        k = k + 1;
+    }
+    pu16(g_s + g_shdr + 2, g_left - 1);
+    pu16(g_s + g_shdr + 4, g_right - 1);
+    check(rekha_kern_pair(g_f, 12, 22), 0);
+    check(rekha_kern_pair(g_f, 10, 20), 0 - 37);
+    check(rekha_kern_pair(g_f, 13, 22), 25);
+    # an offset on the last byte of the header: read from there, these bytes are a table of 2 glyphs from
+    # 0x2400 (the low byte of the array's offset, 36), the first of them in row 1
+    f2_open(0, 1);
+    check(g_arr, 36);
+    pu32(g_s + g_left, 0x00000200);
+    store8(FB + g_s + g_left + 4, g_arr + 6);
+    check(rekha_kern_pair(g_f, 0x2400, 20), 0);
+    pu16(g_s + g_shdr + 2, g_left - 1);
+    check(rekha_kern_pair(g_f, 0x2400, 20), 0);
+    # an array at an odd offset is sound: it is from there that a row is a whole number of values
+    k = 0;
+    while (k < 2) {
+        opts_reset();
+        o_apple = k;
+        o_f2 = 1;
+        o_f2odd = 1;
+        check(openf() != 0, 1);
+        check(g_arr & 1, 1);
+        check(f2_bad(1), 0);
+        check(f2_with(g_left + 4, g_arr + 5), 0);
+        # the same subtable under another format's number is not read as this one
+        var fat = 4 + k;
+        var n = 0;
+        while (n < 256) {
+            if (n != 2) {
+                store8(FB + g_s + fat, n);
+                check(f2_bad(0), 0);
+            }
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    # glyph ids at the top: 65533 .. 65536 are the class table's, 65535 the last there can be
+    f2_open(0, 0);
+    pu16(g_s + g_left, 65533);
+    check(rekha_kern_pair(g_f, 65535, 22), 0 - 300);
+    check(rekha_kern_pair(g_f, 65533, 20), 0 - 37);
+    check(rekha_kern_pair(g_f, 65532, 20), 0);
+    check(rekha_kern_pair(g_f, 65536, 20), 0);
+    check(rekha_kern_pair(g_f, 0, 20), 0);
+    return 0;
+}
+
+# Beside a format 0 subtable, over the same glyphs: rows 1 0 2 for glyphs 1 2 3, columns 1 0 2 too.
+fn f2_beside(which, cov): i64 {
+    opts_reset();
+    o_nsub = 2;
+    o_f2 = which;
+    o_cov = cov;
+    check(openf() != 0, 1);
+    pu16(g_s + g_left, 1);
+    pu16(g_s + g_right, 1);
+    return 0;
+}
+
+fn t_f2_walk(): i64 {
+    g_group = "J2 format 2 beside format 0";
+    # format 0, then format 2: they add
+    f2_beside(2, 1);
+    check(rekha_kern_pair(g_f, 1, 1), 0 - 37);           # in the second alone
+    check(rekha_kern_pair(g_f, 1, 3), 0);                # -25 + 25
+    check(rekha_kern_pair(g_f, 1, 2), 0 - 40);           # column 0
+    check(rekha_kern_pair(g_f, 3, 1), 15);               # row 2, column 1, which holds 0
+    check(rekha_kern_pair(g_f, 3, 3), 0 - 300);
+    check(rekha_kern_pair(g_f, 5, 7), 0 - 100);          # in neither class table
+    # ...and the other way round (the second format 0 subtable carries halves)
+    f2_beside(1, 1);
+    check(rekha_kern_pair(g_f, 1, 1), 0 - 37);
+    check(rekha_kern_pair(g_f, 1, 2), 0 - 20);
+    check(rekha_kern_pair(g_f, 3, 1), 7);
+    check(rekha_kern_pair(g_f, 5, 7), 0 - 50);
+    # ⛔ OVERRIDE replaces what came before for a pair that is IN the subtable. A 0 in row 0 or column 0
+    # is a glyph that does not kern, so it replaces nothing; the 0 of row 2, column 1 is a value.
+    f2_beside(2, 1 + 8);
+    check(rekha_kern_pair(g_f, 1, 3), 25);
+    check(rekha_kern_pair(g_f, 3, 1), 0);
+    check(rekha_kern_pair(g_f, 1, 2), 0 - 40);           # column 0
+    check(rekha_kern_pair(g_f, 2, 3), 0 - 60);           # row 0
+    check(rekha_kern_pair(g_f, 5, 7), 0 - 100);
+    pu16(g_s + g_arr + 4, 9);                            # ⚠ a value in row 0 is read, as HarfBuzz reads it
+    check(rekha_kern_pair(g_f, 2, 3), 9);
+    # every subtable the walk skips, it skips in this format too
+    var c = 0;
+    while (c < 8) {
+        opts_reset();
+        o_f2 = 1;
+        o_cov = c;
+        check(openf() != 0, 1);
+        check(f2_bad(c == 1), 0);
+        o_apple = 1;
+        check(openf() != 0, 1);
+        check(f2_bad((c & 5) == 1), 0);
+        c = c + 1;
+    }
+    f2_open(1, 0);
+    store8(FB + g_s + 4, 32);                            # Apple's VARIATION bit
+    check(f2_bad(0), 0);
+    return 0;
+}
+
+fn t_f2_length(): i64 {
+    g_group = "J3 format 2 lengths";
+    # the last Microsoft subtable's length is not read, whatever it says...
+    f2_open(0, 0);
+    pu16(g_s + 2, 0);
+    check(f2_bad(1), 0);
+    pu16(g_s + 2, 65535);
+    check(f2_bad(1), 0);
+    # ...Apple's is: a byte less cuts the right class table, and with it every pair
+    f2_open(1, 0);
+    pu32(g_s, g_slen - 1);
+    check(f2_bad(0), 0);
+    # with the array last, a byte less cuts its last value alone
+    f2_open(1, 1);
+    pu32(g_s, g_slen - 1);
+    check(rekha_kern_pair(g_f, 12, 22), 0);
+    check(rekha_kern_pair(g_f, 10, 20), 0 - 37);
+    check(rekha_kern_pair(g_f, 10, 22), 25);
+    # the four fields themselves must fit: 15 bytes of the 16 an Apple header and body take
+    f2_open(1, 0);
+    pu32(g_s, 15);
+    check(f2_bad(0), 0);
+    # a table that ends inside those fields is walked and kerns nothing
+    f2_open(0, 0);
+    kern_len(4 + 13);
+    g_f = rekha_font_open(FB, g_flen);
+    check(rekha_kern_present(g_f), 1);
+    check(f2_bad(0), 0);
     return 0;
 }
 
@@ -586,16 +949,14 @@ fn t_chars(): i64 {
 }
 
 # ── H) every byte of the table, flipped ─────────────────────────
-# Six pairs of the first `len` bytes, between two fills that differ: a byte read from outside them is
+# Eighteen pairs of the first `len` bytes, between two fills that differ: a byte read from outside them is
 # a different number under each (1.2.2 — the last subtable is now read to the end of the table, and
-# the table is the end of this file).
+# the table is the end of this file). ⚠ A byte read and then not used is the same answer under both, so
+# since 1.2.5 the same bytes are also asked against an unmapped page, where any such read ends the run.
 var g_gb = 0;
+var g_page = 0;
 
-fn guarded(len, fill): i64 {
-    var p = g_gb + 512;
-    memset(p - 256, fill, 256);
-    memcpy(p, FB, len);
-    memset(p + len, fill, 256);
+fn ask_all(p, len): i64 {
     var f = rekha_font_open(p, len);
     if (f == 0) { return 1; }
     var h = rekha_kern_table_pair(f, 9, 9);
@@ -604,32 +965,72 @@ fn guarded(len, fill): i64 {
         h = h * 1009 + rekha_kern_table_pair(f, kp_l(i), kp_r(i));
         i = i + 1;
     }
+    i = 0;
+    while (i < 12) {
+        h = h * 1009 + rekha_kern_table_pair(f, 10 + i / 3, 20 + i % 3);
+        i = i + 1;
+    }
     return h;
 }
 
-fn t_fills(): i64 {
-    g_group = "H fills";
-    opts_reset();
-    o_nsub = 2;
+fn guarded(len, fill): i64 {
+    var p = g_gb + 512;
+    memset(p - 256, fill, 256);
+    memcpy(p, FB, len);
+    memset(p + len, fill, 256);
+    return ask_all(p, len);
+}
+
+# 1 when the first `len` bytes answer the same between either fill and against the page.
+fn same(len): i64 {
+    var h = guarded(len, 0xA5);
+    if (guarded(len, 0x5A) != h) { return 0; }
+    memcpy(g_page - len, FB, len);
+    if (ask_all(g_page - len, len) != h) { return 0; }
+    return 1;
+}
+
+fn fills(): i64 {
     build();
     var bad = 0;
+    var whole = guarded(g_flen, 0xA5);
+    var moved = 0;
     var cut = g_kern;
     while (cut <= g_flen) {
-        if (guarded(cut, 0xA5) != guarded(cut, 0x5A)) { bad = bad + 1; }
+        kern_len(cut - g_kern);                          # ⚠ or the open drops the table and nothing is asked
+        if (same(cut) == 0) { bad = bad + 1; }
+        if (guarded(cut, 0xA5) != whole) { moved = moved + 1; }
         cut = cut + 1;
     }
     check(bad, 0);
+    check(moved, g_kernlen);                             # every cut but the last loses an answer
     bad = 0;
     var i = g_kern * 8;
     while (i < g_flen * 8) {
         var b = i >> 3;
         var old = load8(FB + b);
         store8(FB + b, old ^ (1 << (i & 7)));
-        if (guarded(g_flen, 0xA5) != guarded(g_flen, 0x5A)) { bad = bad + 1; }
+        if (same(g_flen) == 0) { bad = bad + 1; }
         store8(FB + b, old);
         i = i + 1;
     }
     check(bad, 0);
+    return 0;
+}
+
+fn t_fills(): i64 {
+    g_group = "H fills";
+    # two of format 0; a format 0 and a format 2, the array first and last; and Apple's two of format 2
+    opts_reset();
+    o_nsub = 2;
+    fills();
+    o_f2 = 2;
+    fills();
+    o_f2last = 1;
+    fills();
+    o_apple = 1;
+    o_f2 = 3;
+    fills();
     return 0;
 }
 
@@ -673,6 +1074,9 @@ fn main(): i64 {
     alloc_init();
     FB = alloc(FB_CAP);
     g_gb = alloc(16384);
+    var map = mmap_anon(16384);
+    check(cyr_munmap(map + 12288, 4096), 0);
+    g_page = map + 12288;
     t_basic();
     t_search();
     t_apple();
@@ -680,11 +1084,14 @@ fn main(): i64 {
     t_skip();
     t_refuse();
     t_long();
+    t_f2();
+    t_f2_walk();
+    t_f2_length();
     t_chars();
     t_guard();
     t_fills();
     if (g_fails == 0) {
-        var ok = "kern_test: PASS (lookup, 200-pair search, Apple's form, accumulate, skips; ";
+        var ok = "kern_test: PASS (lookup, 200-pair search, Apple's form, accumulate, skips, format 2; ";
         syscall(1, 1, ok, strlen(ok));
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);

@@ -5,6 +5,59 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.5] - 2026-12-24 — `kern` format 2, and the end of the skipped formats
+
+The class-based form of the legacy `kern` table is read. It was the last of the formats the 1.2.x line set out to
+read. **No installed font changes**: of the 2,165 on the development host, 17 have a `kern` table, all in format 0.
+No surface change: `docs/api/surface.txt` is byte-identical to 1.2.4's.
+
+### Fixed
+
+- **A `kern` subtable of format 2 kerns.** It puts each glyph in a class and holds one value per pair of classes;
+  rekha skipped it, so a font with nothing else answered 0 for every pair. It is read in Microsoft's form of the
+  table and in Apple's, alone or beside format 0 subtables, through every kerning call.
+- ⚠ **The two specifications disagree on it.** Microsoft's text counts a left class's row from the array, Apple's
+  from the subtable. rekha follows Apple's, as HarfBuzz and FontForge do in both forms. A font written by
+  Microsoft's text kerns nothing here, unless its row width divides the array's offset: no field of the table says
+  which text it follows, and such a font's values come out rows off, in HarfBuzz too.
+- **A pair the table's own fields contradict answers 0** (ADR 0002): an offset into the subtable's header, a class
+  table that does not fit, a row that is not a whole number of row widths into the array, a column past the row's
+  end, a cell inside a class table. HarfBuzz does not read the row width and answers whatever is there.
+
+### Measured
+
+FreeType 2.14.3 and fontTools 4.69.1 read no format 2, which the roadmap had wrong. **The reference is HarfBuzz**,
+asked by shaping.
+
+| against | over | pairs | differ |
+|---|---|---|---|
+| HarfBuzz 15.0.0, and what each font was built to say | 800 sound fonts, 430 in Microsoft's form and 370 in Apple's | 301,164 | **0** |
+| HarfBuzz 15.0.0 | every pair of Jellee Roman, a real font with two such subtables and one of format 0 | 38,025 | **0** |
+| fontTools, `kern` | 16 host fonts, all format 0 | 163,183 | **0** |
+
+- Over 2,400 broken fonts, 482,744 pairs, rekha answers HarfBuzz's number or 0. ⚠ It answers 0 for 8,513 that
+  HarfBuzz gives a number, each counted under the rule that refused it.
+
+### Tests
+
+- `kern_test` has the format in both forms with the array first and last: every field of it pointing into the header,
+  before the array, half-way into a value and past the end; beside a format 0, adding and overriding; and every cut
+  and every flipped bit, between two fills and against an unmapped page.
+- ⚠ `kern_test`'s cuts had never reached the table: the directory still declared all of it, so the open dropped it
+  and each cut asked nothing. It declares what is there now, and the suite checks that each cut loses an answer.
+- `hostile_test` has it at the end of the file, whole, cut and with each field at its largest. ⚠ Its sweep said it
+  asked every entry point and never asked about kerning; it does now, in every suite that shares it.
+- The CFF font `mutate_test` and `cut_test` share has a format 2 subtable behind its format 0.
+- **`scripts/kern_f2_diff.py`**, new, is the first two rows above and the broken fonts: checks 19 and 20 of
+  `scripts/ci-differentials.sh`. For them `uharfbuzz` 0.57.0 joins the pinned Python packages and Jellee Roman (OFL)
+  the pinned fonts, now 28; its 195 glyphs are what moved the outline total. rekha itself depends on neither.
+- 52 faults planted in the new code: `kern_test` catches 50, and the other two change no answer (a subtable of its
+  header alone kerns nothing either way, and a glyph in no column is refused by the next line too).
+- An independent review of the finished code found no read out of bounds over 18,000 fonts and 2.66 million pairs. It
+  did find that rekha answered a wrong number for a table whose rows its row width contradicts, as HarfBuzz does:
+  the rules on the row width and on cells inside a class table come from it, and so do the tests of three rules no
+  suite had held.
+
 ## [1.2.4] - 2026-12-24 — the last CFF refusals, and what no suite ran
 
 Two CFF structures rekha refused because it did not carry the data are read, and the test suites now take

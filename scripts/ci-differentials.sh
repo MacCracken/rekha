@@ -9,8 +9,8 @@
 #     python3 -m pip install --require-hashes -r scripts/requirements-differentials.txt
 # PYTHON names another interpreter, a virtual environment's for one.
 #
-#   built    fonts the scripts build themselves, against fontTools, and FreeType for cff-rare and
-#            cmap-formats
+#   built    fonts the scripts build themselves, against fontTools, FreeType for cff-rare and
+#            cmap-formats, and HarfBuzz for kern-format2
 #   hinting  the committed vectors regenerated from FreeType and compared byte for byte, and every glyph of
 #            the embedded face at ten sizes
 #   corpus   the pinned fonts: characters, outlines, hinting, WOFF2, kerning; variation sequences, there
@@ -77,6 +77,7 @@ check cff-stdenc "$python" scripts/cff_stdenc.py verify
 check cff-rare "$python" scripts/cff_rare_diff.py
 check metrics-var "$python" scripts/metrics_var_diff.py
 check cmap-formats "$python" scripts/cmap_fmt_diff.py
+check kern-format2 "$python" scripts/kern_f2_diff.py
 
 group=hinting
 check hint-unit-vectors regenerate hint_unit_vectors.py programs/hint_unit_vectors.cyr
@@ -91,6 +92,7 @@ check corpus-outlines "$python" scripts/outline_diff.py "$corpus"
 check corpus-hinting "$python" scripts/hint_glyph_diff.py corpus "$corpus" --ppems 9,12,13,20 --strict
 check corpus-woff2 "$python" scripts/woff2_diff.py "$corpus"
 check corpus-kern "$python" scripts/kern_diff.py "$corpus"
+check corpus-kern-f2 "$python" scripts/kern_f2_diff.py "$corpus"
 check corpus-gpos "$python" scripts/gpos_kern_diff.py "$corpus"
 check corpus-uvs "$python" scripts/uvs_diff.py "$corpus"
 

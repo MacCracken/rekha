@@ -491,6 +491,14 @@ fn hb_sweep_font(f, hc, gid_cap, cp_dense, cp_step): i64 {
     hb_cp(f, 0x1F600);
     hb_cp(f, 0x10FFFF);
     hb_cp(f, 0x110000);
+    # the legacy `kern` table (1.2.5): the first glyphs, and the last id there can be
+    var kp = 0;
+    while (kp < 81) {
+        hb_fold(rekha_kern_table_pair(f, kp / 9 - 1, kp % 9 - 1));
+        kp = kp + 1;
+    }
+    hb_fold(rekha_kern_table_pair(f, 65535, 1));
+    hb_fold(rekha_kern_table_pair(f, 1, 65535));
     hb_cpath(f, 65);
     hb_cpath(f, 66);
     hb_cpath(f, 37);
