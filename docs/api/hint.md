@@ -286,7 +286,7 @@ The gasp behavior flags for ppem — REKHA_GASP_GRIDFIT 1, REKHA_GASP_DOGRAY 2, 
 fn rekha_should_gridfit(font, ppem): i64
 ```
 
-1 when this ppem should be grid-fit (gasp GRIDFIT bit set), 0 when not. ⚠ A face with no gasp answers 1, the long-standing convention, stated here. ⛔ (README) The question is the consumer's: rekha_hint_glyph hints whenever asked and never consults gasp. Allocates nothing.
+1 when this ppem should be grid-fit (gasp GRIDFIT bit set), 0 when not. ⚠ A face with no gasp answers 1, as a null handle does, the long-standing convention, stated here. ⛔ (README) The question is the consumer's: rekha_hint_glyph hints whenever asked and never consults gasp. Allocates nothing.
 
 <!-- src/hint.cyr:466 -->
 

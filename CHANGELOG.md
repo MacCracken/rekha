@@ -5,6 +5,78 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.4] - 2026-12-24 — the last CFF refusals, and what no suite ran
+
+Two CFF structures rekha refused because it did not carry the data are read, and the test suites now take
+97.5% of the library's branches, from 89.4%. **No font at hand changes**: none of 2,174 on the development host
+carries either structure. No surface change: `docs/api/surface.txt` is byte-identical to 1.2.3's.
+
+### Fixed
+
+- **An accented glyph in a CFF font with a predefined Expert charset is drawn.** A `seac` names its two parts by
+  character code, and the charset turns each into a glyph; rekha did not carry the Expert and ExpertSubset
+  charsets, so the glyph came back empty. Of the 149 characters it can name they hold nine: space, comma, hyphen,
+  period, fraction, colon, semicolon, fi and fl.
+- ⚠ With it the detail `"seac charset"` (`REKHA_ERR_UNSUPPORTED`) is gone. A part the charset does not list
+  answers `REKHA_ERR_BAD_GLYF`, `"charstring"`, as it does in every other charset.
+- **A CFF2 font whose FDSelect is format 4 has outlines.** It is the form with 32-bit glyph ids, and such a font
+  opened with none. The table is read by HarfBuzz's rules: its ranges start at glyph 0, rise, name Font DICTs
+  that exist, and end no sooner than the last charstring nor past the glyphs `maxp` counts.
+
+### Measured
+
+| against | over | glyphs | differ |
+|---|---|---|---|
+| FreeType 2.14.3 and fontTools 4.69.1 | 41 fonts under the ISOAdobe, Expert and ExpertSubset charsets, every code in each part of a `seac` | 5,823 | **0** |
+| fontTools, and FreeType on the same ranges in format 3 | 60 fonts with a format 4 FDSelect, up to 2,000 glyphs and 200 Font DICTs | 25,503 | **0** |
+| HarfBuzz 15.2.0, by hand | 6,000 fonts, most with a broken format 4: 2,247 drawn by both, 3,753 refused by both | 28,295 | **0** |
+| fontTools' own lists | both Expert charsets, whole | 253 entries | **0** |
+| rekha 1.2.3 | every glyph of the 410 CFF fonts installed or pinned | 5,117,219 | **0** |
+
+- The fonts are built by the script, because no font at hand carries either.
+- ⚠ Three differences from FreeType are kept, and are in the roadmap's table: a `seac` that names an unassigned
+  code is refused where FreeType draws `.notdef`; FreeType reads no format 4 and refuses a face with two or more
+  Font DICTs that has one; and a font with more glyphs than its predefined charset lists opens here.
+
+### Tests
+
+What the suites never ran is now counted: **`scripts/branch_cov.py`**, new, marks every branch of `src/` in
+private copies of the tree and lists the ones no suite takes. CI prints it, and gates on nothing.
+
+| | branches taken | of | |
+|---|---|---|---|
+| 1.2.3 | 5,239 | 5,861 | 89.4% |
+| 1.2.4 | 5,757 | 5,903 | 97.5% |
+
+- Most of the 146 left check again what the open already refused, or guard a step that cannot fail there.
+- ⚠ A branch taken is not a branch checked. Dropping the refusals of `gvar.cyr`, `hvar.cyr` and `var.cyr` one at a
+  time showed rules no suite held: a `gvar` point outside its two neighbours moves with the nearer one, a region
+  that is malformed or spans the default does not count, and an `avar` map that does not rise is left alone.
+  `parts_test` holds them now; all were already right.
+- Four new suites, **no bug found by any of them**:
+  - **`programs/cut_test.cyr`**: every table of five built fonts cut at every length and every 16-bit field of
+    it set to a lie, with other bytes behind it; every allocation refused in turn; every accessor with no handle.
+    A read past a table answers two different things and fails.
+  - **`programs/hint_ops_test.cyr`**: all 256 opcodes one value short on the stack, on a full stack, and over
+    every pairing of eight extreme operands in eight states; programs cut mid-instruction; definitions that nest,
+    overflow and never end. The expected arities are FreeType's.
+  - **`programs/woff2_edge_test.cyr`**: a three-glyph font written by hand in every encoding the format allows,
+    against `glyf`, `loca` and `hmtx` bytes also written by hand, and each stream one byte short.
+  - **`programs/parts_test.cyr`**: the variation, metric and hinting readers called past the checks a font meets
+    when it opens. The vector lengths are FreeType's own answers.
+- `cff_test` has DICT numbers in every form, CID structures missing, negative and cut, and the Expert charsets;
+  `cff2_test` has the FDSelect formats, whole, broken, and cut against an unmapped page.
+- `mutate_test` has an eighth font, under the Expert charset, and its CFF2 font a format 4 FDSelect: 1,000
+  mutants each, no read outside what rekha owns. Its fonts are in `programs/seed_fonts.cyr` now, shared.
+- **`scripts/cff_rare_diff.py`**, new, the first two rows above. It is the 18th check of
+  `scripts/ci-differentials.sh`.
+- 48 faults planted in the new code: 46 caught, and the other two change no answer (a bound that a table long
+  enough to be sound always meets, and a count of 0 that a later check refuses).
+- An independent review of the finished code found no read out of bounds, no wrong glyph and no slow open, over
+  3,000,000 broken FDSelect tables. It did find the format 4 rule stricter than HarfBuzz's when `maxp` counts
+  more glyphs than the font has charstrings, fixed before release.
+- 43 suites × DCE off and on: 88 runs with the smoke, all pass.
+
 ## [1.2.3] - 2026-12-24 — `cmap` formats 2, 8 and 10
 
 A font whose only character map is in one of these three formats drew `.notdef` for everything; now it is

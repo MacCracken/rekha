@@ -1,0 +1,587 @@
+# programs/parts_test.cyr — RUN test: the readers behind the open's checks, called past them (1.2.4).
+#
+# rekha checks a variation store, an index map or a DICT once, when a font opens, and the readers that use one
+# later check it again. No font reaches those second checks — which is the point of them, and also why a change
+# that broke one would pass every suite that opens a font. Here each reader gets its bytes directly, from a
+# structure written in hex: whole, cut at every length, and with one field wrong at a time.
+#
+# ⭐ A cut is read over two patterns, so a reader that looks past its end answers two different things.
+# Exit code = failed checks (capped at 255).
+
+include "programs/prelude.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+var g_sec = "";
+var g_buf = 0;                         # the structure, 4 KB
+var g_len = 0;
+var g_font = 0;                        # a font record holding only what a reader looks at
+var g_out = 0;
+
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    var m = "parts_test: check failed at #";
+    syscall(1, 2, m, strlen(m));
+    fmt_int_fd(2, g_n);
+    syscall(1, 2, " [", 2);
+    syscall(1, 2, g_sec, strlen(g_sec));
+    syscall(1, 2, "] got ", 6);
+    fmt_int_fd(2, got);
+    syscall(1, 2, " want ", 6);
+    fmt_int_fd(2, want);
+    syscall(1, 2, "\n", 1);
+    return 1;
+}
+
+fn nib(c): i64 {
+    if (c >= 65) { return c - 55; }
+    return c - 48;
+}
+
+# The structure becomes the bytes of the hex string `s`, spaces skipped, with 0xA5 after them.
+fn bytes(s): i64 {
+    memset(g_buf, 0xA5, 4096);
+    g_len = 0;
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (load8(s + i) == 32) { i = i + 1; } else {
+            store8(g_buf + g_len, nib(load8(s + i)) * 16 + nib(load8(s + i + 1)));
+            g_len = g_len + 1;
+            i = i + 2;
+        }
+    }
+    return g_len;
+}
+
+fn p16(at, v): i64 {
+    store8(g_buf + at, (v >> 8) & 255);
+    store8(g_buf + at + 1, v & 255);
+    return 0;
+}
+
+fn p32(at, v): i64 { p16(at, (v >> 16) & 65535); return p16(at + 2, v & 65535); }
+
+# `fp` over the structure cut to every shorter length answers `none`, whatever follows the cut.
+fn cuts(fp, none): i64 {
+    var keep = alloc(g_len);
+    memcpy(keep, g_buf, g_len);
+    var k = 0;
+    while (k < g_len) {
+        var pat = 0;
+        while (pat < 3) {                              # its own bytes, then two patterns
+            if (pat > 0) { memset(g_buf + k, 0xA5 * (2 - pat) + 0x5A * (pat - 1), g_len - k); }
+            check(fncall1(fp, k), none);
+            memcpy(g_buf, keep, g_len);
+            pat = pat + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# ================================================================
+# ItemVariationStore, two rows over one region that is full on: 100 and -100
+# ================================================================
+var g_item = 0;
+fn at_store(end): i64 { return rekha_ivs_delta(g_font, 0, end, 0, g_item, g_out); }
+
+fn store_is(ok, v): i64 {
+    check(rekha_ivs_delta(g_font, 0, g_len, 0, g_item, g_out), ok);
+    return check(load64(g_out), v);
+}
+
+fn ivs(): i64 {
+    g_item = 0;
+    return bytes("0001 0000000C 0001 00000016  0001 0001 0000 4000 4000  0002 0001 0001 0000 0064 FF9C");
+}
+
+fn t_store(): i64 {
+    g_sec = "variation store";
+    ivs();
+    store_is(1, 100);
+    g_item = 1;
+    store_is(1, 0 - 100);
+    cuts(&at_store, 0);
+    check(rekha_ivs_delta(g_font, 0, g_len, 1, 0, g_out), 0);      # no such subtable, no such row
+    check(rekha_ivs_delta(g_font, 0, g_len, 0 - 1, 0, g_out), 0);
+    check(rekha_ivs_delta(g_font, 0, g_len, 0, 2, g_out), 0);
+    check(rekha_ivs_delta(g_font, 0, g_len, 0, 0 - 1, g_out), 0);
+    ivs(); p16(0, 2); store_is(0, 0);                  # format
+    ivs(); p32(2, 0xFFFFFFFF); store_is(0, 0);         # the region list, outside
+    ivs(); p16(12, REKHA_VAR_MAXAXES + 1); store_is(0, 0);
+    ivs(); p16(14, REKHA_VAR_MAXREGION + 1); store_is(0, 0);
+    ivs(); p16(14, 6); store_is(0, 0);                 # more regions than fit
+    ivs(); p16(6, 7); store_is(0, 0);                  # more subtables than fit
+    ivs(); p32(8, 0); store_is(1, 0);                  # NULL: nothing varies
+    ivs(); p32(8, 0xFFFFFFFF); store_is(0, 0);
+    ivs(); p16(24, 2); store_is(0, 0);                 # two word deltas of one
+    ivs(); p16(26, 9); store_is(0, 0);                 # nine region indexes in ten bytes
+    ivs(); p16(28, 1); store_is(0, 0);                 # region 1 of one
+    # 32-bit deltas: 2^20 units is the most a row may move, either way
+    var big = "0001 0000000C 0001 00000016  0001 0001 0000 4000 4000  0001 8001 0001 0000 00100000";
+    bytes(big); store_is(1, 1048576);
+    p32(30, 0x00100001); store_is(0, 0);
+    p32(30, 0 - 0x00100000); store_is(1, 0 - 1048576);
+    p32(30, 0 - 0x00100001); store_is(0, 0);
+    p32(30, 0x80000000); store_is(0, 0);
+
+    # the CFF2 reader of the same store, behind its 16-bit length; 24 is the subtable
+    g_sec = "CFF2 store";
+    bytes("0020 0001 0000000C 0001 00000016  0001 0001 0000 4000 4000  0000 0000 0001 0000 0000");
+    check(rekha_cff2_ivd(g_buf, 0, g_len, 0), 0);      # an absent store
+    memcpy(g_buf + 100, g_buf, g_len);                 # it may not start the buffer
+    check(rekha_cff2_ivd(g_buf, 100, 100 + g_len, 0), 124);
+    check(rekha_cff2_ivd(g_buf, 100, 100 + g_len, 1), 0);
+    check(rekha_cff2_ivd(g_buf, 100, 100 + g_len, 0 - 1), 0);
+    var k = 0;
+    while (k < g_len) { check(rekha_cff2_ivd(g_buf, 100, 100 + k, 0), 0); k = k + 1; }
+    k = 0;                                             # and its own length too short for what it holds
+    while (k < 30) {
+        p16(100, k);
+        check(rekha_cff2_ivd(g_buf, 100, 100 + g_len, 0), 0);
+        k = k + 1;
+    }
+    p16(100, 30);
+    check(rekha_cff2_ivd(g_buf, 100, 100 + g_len, 0), 124);
+    return 0;
+}
+
+# ================================================================
+# DeltaSetIndexMap
+# ================================================================
+fn at_map(end): i64 { return rekha_dsim(g_font, 0, end, 0, g_out); }
+fn at_map_ok(end): i64 { return rekha_dsim_ok(g_font, 0, end, 64); }
+
+fn map_is(idx, ok, outer, inner): i64 {
+    check(rekha_dsim(g_font, 0, g_len, idx, g_out), ok);
+    check(load64(g_out), outer);
+    return check(load64(g_out + 8), inner);
+}
+
+fn t_map(): i64 {
+    g_sec = "index map";
+    bytes("00 00 0002 03 02");                           # one-byte entries, one inner bit
+    map_is(0, 1, 1, 1);
+    map_is(1, 1, 1, 0);
+    map_is(9, 1, 1, 0);                                # past the end: the last
+    map_is(0 - 1, 0, 0, 0);
+    cuts(&at_map, 0);
+    bytes("01 13 00000002 0123 00FF");                   # a 32-bit count, two-byte entries, four inner bits
+    map_is(0, 1, 0x12, 3);
+    map_is(1, 1, 15, 15);
+    cuts(&at_map, 0);
+    bytes("02 00 0002 03 02"); map_is(0, 0, 0, 0);       # a format there is not, a reserved bit, no entries
+    bytes("00 40 0002 03 02"); map_is(0, 0, 0, 0);
+    bytes("00 80 0002 03 02"); map_is(0, 0, 0, 0);
+    bytes("00 00 0000 03 02"); map_is(0, 0, 0, 0);
+    # the open's check of one, over a store of two subtables at 64
+    bytes("00 00 0002 03 02");
+    p16(64 + 6, 2);
+    check(at_map_ok(g_len), 1);
+    p16(64 + 6, 1);
+    check(at_map_ok(g_len), 0);
+    p16(64 + 6, 2);
+    cuts(&at_map_ok, 0);
+    bytes("00 3F 0002 FFFFFFFF 00010000");               # "does not vary" names no subtable
+    p16(64 + 6, 2);
+    check(at_map_ok(g_len), 1);
+    p16(64 + 6, 1);
+    check(at_map_ok(g_len), 0);
+    bytes("00 3F 0001 FFFFFFFE");
+    p16(64 + 6, 2);
+    check(at_map_ok(g_len), 0);
+    bytes("01 00 00000001 01");
+    p16(64 + 6, 2);
+    check(at_map_ok(g_len), 1);
+    cuts(&at_map_ok, 0);
+    return 0;
+}
+
+# ================================================================
+# gvar's packed numbers
+# ================================================================
+var g_want = 0;
+fn at_points(end): i64 { return rekha_gvar_points(g_buf, 0, end, g_out, 7, g_out + 800); }
+fn at_deltas(end): i64 { return rekha_gvar_deltas(g_buf, 0, end, g_out, g_want); }
+
+fn slots(a, b, c): i64 {
+    check(load64(g_out), a);
+    check(load64(g_out + 8), b);
+    return check(load64(g_out + 16), c);
+}
+
+fn t_packed(): i64 {
+    g_sec = "packed points";
+    bytes("03 02 01 02 03");
+    check(at_points(g_len), 5);
+    slots(1, 3, 6);
+    check(load64(g_out + 800), 3);
+    cuts(&at_points, 0 - 1);
+    bytes("8003 01 01 02 80 0003");                      # a two-byte count, two bytes, then a word
+    check(at_points(g_len), 8);
+    slots(1, 3, 6);
+    cuts(&at_points, 0 - 1);
+    bytes("03 02 01 02 04"); check(at_points(g_len), 0 - 1);   # point 7 of 7
+    bytes("08 07 0000000000000000"); check(at_points(g_len), 0 - 1);   # eight of them
+    bytes("00");
+    check(at_points(1), 1);
+    check(load64(g_out + 800), 0 - 1);                 # all of them
+    g_sec = "packed deltas";
+    g_want = 3;
+    bytes("01 05 FB 40 8000");
+    check(at_deltas(g_len), 6);
+    slots(5, 0 - 5, 0 - 32768);
+    cuts(&at_deltas, 0 - 1);
+    bytes("81 00 7F");
+    check(at_deltas(g_len), 3);
+    slots(0, 0, 127);
+    cuts(&at_deltas, 0 - 1);
+    bytes("3F 01 02 03");                                # a run past what was asked stops there
+    check(at_deltas(g_len), 4);
+    check(rekha_gvar_iup_contour(0, 0, 0, 0, 0, 5, 4), 0);   # a contour of nothing touches nothing
+    return 0;
+}
+
+# ================================================================
+# How a delta reaches a point no tuple names: between its neighbours' coordinates in proportion, outside them
+# with the nearer one's, whichever neighbour comes first. And how much of a tuple is on.
+# ================================================================
+fn iup(c, want): i64 {
+    check(rekha_gvar_iup1(c, 100, 200, 10, 30), want);
+    return check(rekha_gvar_iup1(c, 200, 100, 30, 10), want);
+}
+
+fn scalar_at(v, want): i64 {
+    store64(load64(g_font + 312), v);
+    return check(rekha_gvar_scalar(g_font, 1, 0, 2, 4), want);
+}
+
+# A font of an fvar and an avar alone: one axis from -1 to 1 about 0, so what the user sets is the normalized
+# coordinate, and the avar map `pairs` (a count, then from and to in F2Dot14). Where it sends each of these.
+var g_dir = "00010000 0002 0020 0001 0000 61766172 00000000 00000050 0000001A 66766172 00000000 0000002C 00000024 ";
+var g_axis = "0001 0000 0010 0002 0001 0014 0000 0000 77676874 FFFF0000 00000000 00010000 0000 0100 ";
+
+fn avar_at(pairs, user, want): i64 {
+    bytes(g_dir);
+    var n = g_len;
+    var whole = alloc(256);
+    memcpy(whole, g_buf, n);
+    bytes(g_axis);
+    memcpy(whole + n, g_buf, g_len);
+    n = n + g_len;
+    bytes("0001 0000 0000 0001");
+    memcpy(whole + n, g_buf, 8);
+    bytes(pairs);
+    memcpy(whole + n + 8, g_buf, g_len);
+    var f = rekha_font_open(whole, 106);
+    check(rekha_var_axis_count(f), 1);
+    check(rekha_var_set_axis(f, 0, user), 1);
+    check(rekha_var_coord(f, 0), want);
+    check(rekha_var_axis_tag(f, 0), 0x77676874);
+    check(rekha_var_axis_tag(f, 0 - 1), 0);            # no such axis, on either side
+    return check(rekha_var_axis_tag(f, 1), 0);
+}
+
+fn t_axes(): i64 {
+    g_sec = "avar map";
+    var bent = "0004 C000 C000 0000 0000 2000 1000 4000 4000";     # 0.5 goes to 0.25
+    avar_at(bent, 0, 0); avar_at(bent, 16384, 8192); avar_at(bent, 32768, 16384);
+    avar_at(bent, 49152, 40960); avar_at(bent, 65536, 65536); avar_at(bent, 0 - 32768, 0 - 32768);
+    avar_at("0001 2000 1000", 32768, 32768);           # one position is no map
+    avar_at("0004 C000 C000 0000 0000 0000 2000 4000 4000", 32768, 32768);         # nor one that does not rise
+    avar_at("0004 C000 C000 0000 0000 0000 2000 4000 4000", 0 - 32768, 0 - 32768);
+    avar_at("0002 0000 1000 4000 2000", 0 - 32768, 0 - 32768);     # below the first position
+    avar_at("0002 0000 1000 4000 2000", 32768, 24576);
+    avar_at("0002 C000 C000 2000 1000", 49152, 49152);             # and past the last
+    g_sec = "axis factor";
+    var one = 65536;
+    check(rekha_var_axis_factor(32768, 0, one, one), 32768);
+    check(rekha_var_axis_factor(0 - 32768, 0 - one, 0 - one, 0), 32768);
+    check(rekha_var_axis_factor(32768, 0, 0, one), one);           # a peak of 0: not about this axis
+    check(rekha_var_axis_factor(32768, 49152, 40960, one), one);   # start past the peak, the peak past the end
+    check(rekha_var_axis_factor(32768, 0, one, 49152), one);
+    check(rekha_var_axis_factor(0 - 49152, 0 - 32768, one, one), one);     # across the default
+    check(rekha_var_axis_factor(0, 0, one, one), 0 - 1);           # at an edge, and outside
+    check(rekha_var_axis_factor(49152, 0, 32768, 49152), 0 - 1);
+    check(rekha_var_axis_factor(0 - 1, 0, one, one), 0 - 1);
+    return 0;
+}
+
+fn t_deltas(): i64 {
+    g_sec = "untouched points";
+    iup(0 - 500, 10); iup(99, 10); iup(100, 10);
+    iup(125, 15); iup(150, 20); iup(175, 25);
+    iup(200, 30); iup(201, 30); iup(900, 30);
+    check(rekha_gvar_iup1(7, 50, 50, 12, 12), 12);     # neighbours at one coordinate: theirs if they agree
+    check(rekha_gvar_iup1(50, 50, 50, 12, 13), 0);
+    # points 1..5 of a contour, 2 and 4 touched: 3 lies between them, and 5 and 1 wrap round
+    var xs = alloc(48); var ys = alloc(48); var dx = alloc(48); var dy = alloc(48); var tch = alloc(8);
+    memset(ys, 0, 48); memset(dx, 0, 48); memset(dy, 0, 48); memset(tch, 0, 8);
+    store64(xs, 1000);
+    store64(xs + 8, 0); store64(xs + 16, 100); store64(xs + 24, 150); store64(xs + 32, 200); store64(xs + 40, 300);
+    rekha_gvar_iup_contour(xs, ys, dx, dy, tch, 1, 5);
+    check(load64(dx + 24), 0);                         # nothing touched, nothing moves
+    store8(tch + 2, 1); store8(tch + 4, 1);
+    store64(dx + 16, 10); store64(dx + 32, 30);
+    store64(dy + 16, 7); store64(dy + 32, 7);
+    rekha_gvar_iup_contour(xs, ys, dx, dy, tch, 1, 5);
+    check(load64(dx), 0);
+    check(load64(dx + 8), 10); check(load64(dx + 16), 10); check(load64(dx + 24), 20);
+    check(load64(dx + 32), 30); check(load64(dx + 40), 30);
+    check(load64(dy), 0); check(load64(dy + 8), 7); check(load64(dy + 24), 7); check(load64(dy + 40), 7);
+    memset(tch, 0, 8); memset(dx, 0, 48);              # one touched point: the whole contour goes with it
+    store8(tch + 3, 1); store64(dx + 24, 0 - 9);
+    rekha_gvar_iup_contour(xs, ys, dx, dy, tch, 1, 5);
+    check(load64(dx + 8), 0 - 9); check(load64(dx + 40), 0 - 9); check(load64(dx), 0);
+
+    g_sec = "tuple scalar";
+    bytes("2000 1000 3000");                           # peak 0.5, from 0.25 to 0.75
+    scalar_at(0, 0); scalar_at(16384, 0); scalar_at(49152, 0); scalar_at(65536, 0); scalar_at(0 - 65536, 0);
+    scalar_at(24576, 32768); scalar_at(32768, 65536); scalar_at(45056, 16384);
+    store64(load64(g_font + 312), 65536);              # one axis on again, and no start or end: from 0 to the peak
+    check(rekha_gvar_scalar(g_font, 1, 0, 0, 0), 0);
+    store64(load64(g_font + 312), 16384);
+    check(rekha_gvar_scalar(g_font, 1, 0, 0, 0), 32768);
+    store64(load64(g_font + 312), 65536);
+    return 0;
+}
+
+# ================================================================
+# small readers
+# ================================================================
+fn at_xadv(end): i64 { return rekha_gpos_xadv(g_font, 0, 5, end); }
+fn at_seg(end): i64 {
+    store64(g_font + 136, end);
+    return rekha_cmap_f4_seg(g_font, 0, 2, 0, 0x42);
+}
+
+# A name record, its string behind it: `want` bytes of UTF-8, and none written past a buffer too short for them.
+fn conv_is(s, want): i64 {
+    bytes(s);
+    store64(g_font + 488, 12);
+    store64(g_font + 472, g_len);
+    check(rekha_name_conv(g_font, 0, g_out, 0, 0), want);
+    var cap = 0;
+    while (cap < want) {
+        memset(g_out, 0x7E, 16);
+        check(rekha_name_conv(g_font, 0, g_out, cap, 1), 0);
+        check(load8(g_out + cap), 0x7E);
+        cap = cap + 1;
+    }
+    check(rekha_name_conv(g_font, 0, g_out, want, 1), want);
+    store64(g_font + 472, g_len - 1);                  # the string's last byte outside the table
+    return check(rekha_name_conv(g_font, 0, g_out, want, 1), 0);
+}
+
+fn pair_is(fp, gid, ok, adv, lsb): i64 {
+    check(fncall3(fp, g_font, gid, g_out), ok);
+    check(load64(g_out), adv);
+    return check(load64(g_out + 8), lsb);
+}
+
+fn vpair_is(gid, tsb, height): i64 {
+    check(rekha_hint_vmetrics(g_font, gid, 0, g_out), 1);
+    check(load64(g_out), tsb);
+    return check(load64(g_out + 8), height);
+}
+
+fn t_small(): i64 {
+    g_sec = "value record";
+    bytes("0001 0002 0003");
+    check(rekha_gpos_xadv(g_font, 0, 4, 6), 1);
+    check(rekha_gpos_xadv(g_font, 0, 5, 6), 2);        # after an x placement, a y placement, both
+    check(rekha_gpos_xadv(g_font, 0, 6, 6), 2);
+    check(rekha_gpos_xadv(g_font, 0, 7, 6), 3);
+    check(rekha_gpos_xadv(g_font, 0, 3, 6), 0);
+    g_len = 4;
+    cuts(&at_xadv, 0);
+
+    g_sec = "cmap segment";
+    # one segment, 0x41..: delta 3, its glyphs right after the arrays
+    bytes("0004 0000 0000 0002 0000 0000 0000  0043 0000 0041 0003 0002  0000 0005 0009");
+    store64(g_font + 128, 0);
+    store64(g_font + 136, g_len);
+    check(rekha_cmap_f4_seg(g_font, 0, 2, 0, 0x40), 0);
+    check(rekha_cmap_f4_seg(g_font, 0, 2, 0, 0x41), 0);            # glyph 0 stays 0, whatever the delta
+    check(rekha_cmap_f4_seg(g_font, 0, 2, 0, 0x42), 8);
+    check(rekha_cmap_f4_seg(g_font, 0, 2, 0, 0x43), 12);
+    check(at_seg(28), 8);
+    check(at_seg(27), 0);
+    p16(22, 0);
+    check(rekha_cmap_f4_seg(g_font, 0, 2, 0, 0x42), 0x45);
+
+    g_sec = "name";
+    check(rekha_name_rank(3, 1, 1033), 6);
+    check(rekha_name_rank(3, 10, 1033), 5);
+    check(rekha_name_rank(3, 0, 1033), 4);
+    check(rekha_name_rank(3, 10, 1031), 3);
+    check(rekha_name_rank(3, 2, 1033), 0 - 1);
+    check(strlen(rekha_mr_chunk(7)), 64);
+    check(strlen(rekha_mr_chunk(8)), 0);
+    conv_is("0001 0000 0000 0001 0003 0000  41 80 CA", 5);         # A, a-umlaut capital, no-break space
+    check(rekha_rd_u32(g_out, 0), 0x41C384C2);
+    conv_is("0003 0001 0409 0001 0008 0000  0041 20AC D83D DE00", 8);   # A, the euro sign, a surrogate pair
+    check(rekha_rd_u32(g_out, 0), 0x41E282AC);
+    check(rekha_rd_u32(g_out, 4), 0xF09F9880);
+
+    g_sec = "arithmetic";
+    check(rekha_kern_floordiv(7, 2), 3);
+    check(rekha_kern_floordiv(0 - 7, 2), 0 - 4);
+    check(rekha_kern_floordiv(0 - 8, 2), 0 - 4);
+    check(rekha_kern_floordiv(0 - 1, 100), 0 - 1);
+    check(rekha_fx_div(3, 2), 98304);
+    check(rekha_fx_div(3, 0), 0);
+
+    g_sec = "no font";
+    check(rekha_ttc_count(0, 100), 0);
+    check(rekha_fail(0, REKHA_ERR_OOM, "x"), 0);
+    check(rekha_var_live(0), 0);
+    check(rekha_vvar_delta(0, 1, 8), 0);
+    check(rekha_vvar_delta(g_font, 0 - 1, 8), 0);
+    check(rekha_hint_axes_changed(0), 0);
+    check(rekha_os2_i16(0, 2, 0, 77), 77);
+
+    g_sec = "phantom metrics";
+    # two long metrics (advance, bearing), then a third glyph's bearing
+    bytes("01F4 000A 0258 FFF6 0014");
+    store64(g_font + 104, 2);
+    store64(g_font + 120, 10);
+    pair_is(&rekha_hint_hmetrics, 0, 0, 0, 0);         # no table at all: slot +112 is 0
+    memcpy(g_buf + 100, g_buf, 10);
+    store64(g_font + 112, 100);
+    pair_is(&rekha_hint_hmetrics, 1, 1, 600, 0 - 10);
+    pair_is(&rekha_hint_hmetrics, 2, 1, 600, 20);
+    store64(g_font + 120, 7);
+    pair_is(&rekha_hint_hmetrics, 1, 0, 0, 0);
+    store64(g_font + 120, 5);
+    pair_is(&rekha_hint_hmetrics, 2, 0, 0, 0);
+    store64(g_font + 104, 0);
+    pair_is(&rekha_hint_hmetrics, 0, 0, 0, 0);
+    store64(g_font + 608, 1);                          # vhea and vmtx, the same bytes: height, bearing
+    store64(g_font + 616, 2);
+    store64(g_font + 624, 100);
+    store64(g_font + 632, 10);
+    vpair_is(1, 0 - 10, 600);
+    vpair_is(2, 20, 600);
+    store64(g_font + 632, 9);
+    vpair_is(2, 0, 600);
+    store64(g_font + 632, 7);
+    vpair_is(1, 0, 0);
+    store64(g_font + 632, 5);
+    vpair_is(2, 0, 0);
+    store64(g_font + 616, 0);
+    vpair_is(0, 0, 0);
+
+    g_sec = "MVAR";
+    # one record, 'vasc' on row (0, 1) of the store above, 20 bytes on
+    bytes("0001 0000 0000 0008 0001 0014 76617363 0000 0001  0001 0000000C 0001 00000016  0001 0001 0000 4000 " +
+      "4000  0002 0001 0001 0000 0064 FF9C");
+    memcpy(g_buf + 100, g_buf, g_len);
+    store64(g_font + 432, 100);
+    store64(g_font + 440, 100 + g_len);
+    check(rekha_mvar_delta(g_font, 0x76617363), 0 - 100);
+    check(rekha_mvar_delta(g_font, 0x76617364), 0);
+    p16(100 + 10, 11); check(rekha_mvar_delta(g_font, 0x76617363), 0);     # a store inside the header
+    p16(100 + 10, 20);
+    p16(100 + 6, 7); check(rekha_mvar_delta(g_font, 0x76617363), 0);       # records too small to hold one
+    p16(100 + 6, 8);
+    p16(100 + 8, 5); check(rekha_mvar_delta(g_font, 0x76617363), 0 - 100); # five of them end with the table
+    p16(100 + 8, 6); check(rekha_mvar_delta(g_font, 0x76617363), 0);
+    p16(100 + 8, 1); p16(100 + 18, 2); check(rekha_mvar_delta(g_font, 0x76617363), 0);     # no such row
+
+    g_sec = "OS/2 fields";
+    bytes("0004 FFFE 1234");
+    store64(g_font + 448, 0);
+    check(rekha_os2_i16(g_font, 2, 0, 77), 77);        # no table
+    memcpy(g_buf + 100, g_buf, 6);
+    store64(g_font + 448, 100);
+    store64(g_font + 456, 106);
+    check(rekha_os2_i16(g_font, 2, 0, 77), 0 - 2);
+    check(rekha_os2_u16(g_font, 2, 0, 77), 65534);
+    check(rekha_os2_i16(g_font, 4, 0, 77), 0x1234);
+    check(rekha_os2_i16(g_font, 5, 0, 77), 77);        # half of a field
+    check(rekha_os2_u16(g_font, 5, 0, 77), 77);
+    return 0;
+}
+
+# ================================================================
+# The interpreter's arithmetic. ⭐ The lengths are FreeType 2.14.3's own FT_Vector_Length of each vector, asked
+# through ctypes: its CORDIC is not a square root, and an instruction's rounding follows it.
+# ================================================================
+var VLEN_N = 32;
+var VLEN: i64[96] = {
+    3, 4, 5, 0 - 3, 4, 5, 3, 0 - 4, 5, 0 - 3, 0 - 4, 5, 4, 3, 5, 0 - 4, 3, 5, 4, 0 - 3, 5, 0 - 4, 0 - 3, 5,
+    1, 1, 1, 65536, 65536, 92682, 0 - 65536, 65536, 92682, 65536, 0 - 65536, 92682, 0 - 65536, 0 - 65536, 92682,
+    46341, 0 - 46340, 65535, 30000, 40000, 50000, 40000, 0 - 30000, 50000, 12345, 6789, 14089,
+    0 - 6789, 12345, 14089, 65536, 1, 65536, 1, 0 - 65536, 65536, 131072, 0 - 65536, 146543,
+    0 - 98304, 131071, 163839, 536870911, 536870911, 759250124, 536870912, 3, 536870913,
+    1073741823, 0 - 1, 1073741823, 805306368, 1073741824, 1342177276, 0 - 1073741824, 805306368, 1342177276,
+    2147483647, 1, 2147483646, 5, 0, 5, 0 - 5, 0, 5, 0, 5, 5, 0, 0 - 5, 5
+};
+
+fn unit(x, y, ux, uy): i64 {
+    check(rekha_hint_normalize(x, y, g_out), 1);
+    check(load64(g_out), ux);
+    return check(load64(g_out + 8), uy);
+}
+
+fn t_hint(): i64 {
+    g_sec = "vector length";
+    var i = 0;
+    while (i < VLEN_N) {
+        check(rekha_hint_vlen(VLEN[i * 3], VLEN[i * 3 + 1]), VLEN[i * 3 + 2]);
+        i = i + 1;
+    }
+    g_sec = "unit vector";                             # 0.6 and 0.8 of 0x4000, at any size
+    unit(3, 4, 9830, 13107);
+    unit(300, 0 - 400, 9830, 0 - 13107);
+    unit(0 - 0x30000000, 0x40000000, 0 - 9830, 13107);
+    unit(0x7FFFFFFF, 0, 0x4000, 0);
+    check(rekha_hint_normalize(0, 0, g_out), 0);
+    g_sec = "hint arithmetic";
+    check(rekha_hint_divfix(6, 0 - 4), 0 - 98304);
+    check(rekha_hint_divfix(0 - 6, 0 - 4), 98304);
+    check(rekha_hint_divfix(1, 0), 0);
+    check(rekha_hint_muldiv(7, 3, 0 - 2), 0 - 11);     # 10.5, away from zero
+    check(rekha_hint_muldiv(7, 3, 0), 0);
+    check(rekha_hint_div_trunc(0 - 7, 3), 0 - 149);    # 149.3
+    check(rekha_hint_div_trunc(7, 0), 0);
+    check(rekha_hint_floor_mul(0 - 1, 64), 0 - 64);
+    check(rekha_hint_floor_mul(0 - 64, 64), 0 - 64);
+    check(rekha_hint_floor_mul(50, 0), 50);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    g_buf = alloc(4096);
+    g_font = alloc(1024);
+    g_out = alloc(4096);
+    memset(g_font, 0, 1024);
+    store64(g_font, g_buf);
+    # one axis, all the way on
+    var coord = alloc(8);
+    store64(coord, 65536);
+    store64(g_font + 280, 1);
+    store64(g_font + 312, coord);
+    t_store();
+    t_map();
+    t_packed();
+    t_deltas();
+    t_axes();
+    t_small();
+    t_hint();
+    if (g_fails == 0) {
+        var ok = "parts_test: PASS (stores, maps, packed numbers, small readers, hint arithmetic; ";
+        syscall(1, 1, ok, strlen(ok));
+        fmt_int(g_n);
+        syscall(1, 1, " checks)\n", 9);
+    }
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

@@ -5,6 +5,13 @@
 cff2-blend: TOTAL: 550 points over 100 glyph instances, 550 identical, 0 mismatched
 cff-fontmatrix: 12 of 12 matrices agree
 cff-stdenc: the embedded table matches fontTools exactly: all 256 codes, 149 assigned
+cff-stdenc: both Expert charsets match fontTools exactly: 166 and 87 glyphs
+cff-rare: FreeType 2.14.3
+cff-rare: charset ISOAdobe      12 fonts,  2712 glyphs,  2348 of them drawn, 352 with an unassigned code: 0 mismatched against FreeType and fontTools
+cff-rare: charset Expert         8 fonts,  1296 glyphs,   595 of them drawn, 341 with an unassigned code: 0 mismatched against FreeType and fontTools
+cff-rare: charset ExpertSubset  21 fonts,  1815 glyphs,  1100 of them drawn, 351 with an unassigned code: 0 mismatched against FreeType and fontTools
+cff-rare: FDSelect format 4     60 fonts, 25503 glyphs, 25503 of them drawn: 0 mismatched against fontTools and FreeType's format 3
+cff-rare: cff_rare_diff: PASS
 metrics-var: 312 of 312 metric values identical
 cmap-formats: FreeType 2.14.3
 cmap-formats: sound  format 2    60 fonts, 3932340 questions,  59378 of them mapped: 59 kept by both, 0 refused by both, 1 with no entry: 0 mismatched

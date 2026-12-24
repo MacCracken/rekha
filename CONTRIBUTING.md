@@ -27,7 +27,8 @@ cyrius build programs/hint_test.cyr build/hint_test && ./build/hint_test   # any
 ```
 
 Every `programs/*_test.cyr` self-checks and exits non-zero on failure; CI builds and runs all of
-them under `CYRIUS_DCE=0` and `1` and fails on any build-log warning. ⚠ **`cyrius build`
+them under `CYRIUS_DCE=0` and `1` and fails on any build-log warning.
+`python3 scripts/branch_cov.py --list` says which branches of `src/` none of them takes. ⚠ **`cyrius build`
 rewrites `cyrius.lock`** (it re-resolves and rehashes `lib/`): run `git checkout cyrius.lock`
 after building, and regenerate the lock only through `rm -rf lib && cyrius deps`. ⚠ When a
 `[deps.*]` tag moves, delete the lock too (`rm -rf lib cyrius.lock && cyrius deps`): cyrius keeps

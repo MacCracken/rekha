@@ -267,3 +267,33 @@ fn cff_stdenc_fill(p): i64 {
     store64(p + 2040, 0);
     return 0;
 }
+
+# The glyph predefined charset `cset` (1 Expert, 2 ExpertSubset) has each SID at, 0 for none: `p` is
+# 150 i64, indexed by SID.
+fn cff_expert_fill(p, cset): i64 {
+    var i = 0;
+    while (i < 150) { store64(p + i * 8, 0); i = i + 1; }
+    if (cset == 1) {
+        store64(p + 8, 1);
+        store64(p + 104, 12);
+        store64(p + 112, 13);
+        store64(p + 120, 14);
+        store64(p + 216, 26);
+        store64(p + 224, 27);
+        store64(p + 792, 15);
+        store64(p + 872, 46);
+        store64(p + 880, 47);
+    }
+    if (cset == 2) {
+        store64(p + 8, 1);
+        store64(p + 104, 8);
+        store64(p + 112, 9);
+        store64(p + 120, 10);
+        store64(p + 216, 22);
+        store64(p + 224, 23);
+        store64(p + 792, 11);
+        store64(p + 872, 41);
+        store64(p + 880, 42);
+    }
+    return 0;
+}

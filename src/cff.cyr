@@ -38,9 +38,9 @@
 #   - flex, hflex, hflex1, flex1 draw their two curves;
 #   - a four-argument endchar is `seac`: the glyph is glyph `bchar` at the origin followed by glyph
 #     `achar` displaced by (adx, ady), both named by STANDARD ENCODING CODE and resolved through the
-#     font's charset (0.4.7). EMPTY when either code is unassigned, either SID is not in the charset,
-#     the charset is one rekha does not carry, the font is CID-keyed, a component is this same glyph,
-#     or a component is itself a seac;
+#     font's charset (0.4.7), the predefined Expert ones included (1.2.4). EMPTY when either code is
+#     unassigned, either SID is not in the charset, the font is CID-keyed, a component is this same
+#     glyph, or a component is itself a seac;
 #   - EMPTY (not partial) for: the deprecated arithmetic / storage operators, an operator with too few
 #     arguments, a lineto or curveto before any moveto, a charstring that ends without endchar, and
 #     any bound above — and, since 1.1.2 (FreeType refuses each): an endchar with a count other than
@@ -663,9 +663,8 @@ fn rekha_cff_resolve(f): i64 {
     }
     # charset (Top DICT 15) — GID -> SID, which is the only way a `seac` can turn a Standard
     # Encoding code into a glyph. ⛔ Absent means 0, the ISOAdobe PREDEFINED charset, in which SID i
-    # is glyph i; 1 and 2 are the Expert charsets, which rekha does not carry (seac refuses on them
-    # rather than guess). A custom charset is kept as an absolute offset and bounds-checked here so
-    # the lookup below can walk it.
+    # is glyph i; 1 and 2 are the Expert charsets (rekha_cff_expert_gid). A custom charset is kept as
+    # an absolute offset and bounds-checked here so the lookup below can walk it.
     # ⚠ This never fails the open. A charset rekha cannot use is recorded as -1 and costs only the
     # seac path; every other reader is untouched.
     var charset = 0;
@@ -711,6 +710,7 @@ fn rekha_cff_fd(font, gid): i64 {
         if (gid < 0 || gid >= load64(font + 232)) { return 0 - 1; }
         return load8(buf + sel + 1 + gid);
     }
+    if (load8(buf + sel) == 4) { return rekha_cff2_fd4(buf, sel, gid); }    # CFF2 alone has it
     var nr = rekha_rd_u16(buf, sel + 1);
     var lo = 0;
     var hi = nr;
@@ -1381,13 +1381,25 @@ fn rekha_cff_stdenc(code): i64 {
     return 0;
 }
 
+# The glyph a predefined charset, Expert (`cset` 1) or ExpertSubset (2), gives `sid`, or -1 (1.2.4).
+# ⚠ ONLY FOR THE SIDs STANDARD ENCODING NAMES, 1..149, all a seac can ask for: space, comma, hyphen,
+# period, fraction, colon, semicolon, fi and fl. The two charsets list 166 and 87 glyphs; the others
+# have SIDs past 149, and are -1 here. Held to both lists by programs/cff_stdenc_vectors.cyr.
+fn rekha_cff_expert_gid(cset, sid): i64 {
+    var back = (cset - 1) * 4;                          # ExpertSubset leaves four glyphs out before these
+    if (sid == 1) { return 1; }
+    if (sid >= 13 && sid <= 15) { return sid - 1 - back; }
+    if (sid == 99) { return 15 - back; }
+    if (sid == 27 || sid == 28) { return sid - 1 - back; }
+    if (sid == 109 || sid == 110) { return sid - 58 - cset * 5; }           # ...and a fifth before fi
+    return 0 - 1;
+}
+
 # The glyph id whose charset entry is `sid`, or -1. Glyph 0 is .notdef (SID 0) and is never stored in
 # a charset, so a hit is always >= 1.
 # ⛔ Every read is bounded by the CFF extent, and the walk stops at the CharStrings count: a charset
 # is allowed to describe more glyphs than the font has, and following it past `n` would hand back a
 # glyph id the CharStrings INDEX cannot resolve.
-# ⚠ The Expert and ExpertSubset predefined charsets (1 and 2) are NOT carried. They return -1, so a
-# seac in such a font yields an empty glyph rather than a wrong one. No surveyed face uses either.
 fn rekha_cff_sid_to_gid(font, sid): i64 {
     if (sid <= 0) { return 0 - 1; }
     var cset = load64(font + 240);
@@ -1397,7 +1409,12 @@ fn rekha_cff_sid_to_gid(font, sid): i64 {
         if (sid >= n) { return 0 - 1; }
         return sid;
     }
-    if (cset < 12) { return 0 - 1; }                    # 1 / 2 Expert, or -1 unusable
+    if (cset == 1 || cset == 2) {
+        var eg = rekha_cff_expert_gid(cset, sid);
+        if (eg >= n) { return 0 - 1; }
+        return eg;
+    }
+    if (cset < 0) { return 0 - 1; }                     # unusable
     var buf = load64(font);
     var end = load64(font + 224);
     var fmt = load8(buf + cset);
@@ -1464,12 +1481,7 @@ fn rekha_cff_seac(font, s, gid): i64 {
     if (load64(font + 200) != 0) { return 0; }
     var bgid = rekha_cff_sid_to_gid(font, rekha_cff_stdenc(load64(s + RC_BCH)));
     var agid = rekha_cff_sid_to_gid(font, rekha_cff_stdenc(load64(s + RC_ACH)));
-    if (bgid <= 0 || agid <= 0) {
-        # Through an Expert charset (1 / 2) the miss is rekha's missing table, not the font's fault.
-        var cset = load64(font + 240);
-        if (cset == 1 || cset == 2) { return rekha_fail(font, REKHA_ERR_UNSUPPORTED, "seac charset"); }
-        return 0;
-    }
+    if (bgid <= 0 || agid <= 0) { return 0; }
     # ⛔ Not even one level of self-reference: a base that is this glyph would re-enter the same
     # charstring and park the same request again.
     if (bgid == gid || agid == gid) { return 0; }
@@ -1556,7 +1568,7 @@ fn rekha_cff_run(font, gid, s, stk, fill): i64 {
 # lookup refuses it), a broken rule or a bound (see the head of this file); 0 only on OOM.
 # A charstring rekha refused: an empty outline, NAMED. Through 1.1.1 every refusal here answered
 # REKHA_OK, which docs/api/outline.md reserves for a blank that was real — a space (1.1.2 audit).
-# A site that knows better named it already (the gid guard, an Expert-charset seac); the point cap
+# A site that knows better named it already (the gid guard); the point cap
 # is the run's own count past REKHA_COMPOSITE_MAXP; anything else is a malformed charstring.
 fn rekha_cff_refused(font, s): i64 {
     if (rekha_font_error(font) == REKHA_OK) {

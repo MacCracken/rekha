@@ -1,0 +1,889 @@
+# programs/woff2_edge_test.cyr — RUN test: WOFF2's transforms and directories at their edges (1.2.4).
+#
+# woff2_test converts a real face and compares the outlines. This builds a three-glyph font from its parts, so
+# that one byte of one part can be wrong. ⭐ THE EXPECTED BYTES ARE WRITTEN BY HAND from the WOFF2 and OpenType
+# specifications, never taken from what rekha rebuilt.
+#
+#   A numbers      the variable-length integers, every form and every cut, and the known-tag table's ends.
+#   B glyf         the seven substreams: the exact glyf and loca, then every way a stream can be wrong.
+#   C hmtx         the transform's three forms, over a transformed glyf and over a plain one.
+#   D directory    lengths, order, duplicates and transform versions; every cut.
+#   E collections  the shared tables' offsets, then every way a face's list can be wrong; every cut.
+#   F memory       each allocation refused in turn.
+#
+# Every build is answered twice, over two patterns past the end of what the caller handed in, and must answer the
+# same; the bytes past the rebuilt file must still be there. Exit code = failed checks (capped at 255).
+
+include "programs/prelude.cyr"
+include "lib/sync.cyr"
+include "lib/sankoch.cyr"
+include "src/woff.cyr"
+include "src/woff2.cyr"
+include "programs/hb_harness.cyr"
+
+var ECAP = 300000;
+var TTCF = 0x74746366;
+
+# ── the parts ──
+var S_NC = 0;                          # nContour
+var S_NP = 1;                          # nPoints
+var S_FL = 2;                          # flags
+var S_GL = 3;                          # triplets and instruction lengths
+var S_CM = 4;                          # composites
+var S_BM = 5;                          # the bounding boxes' bitmap
+var S_BB = 6;                          # the bounding boxes
+var S_IN = 7;                          # instructions
+var S_OV = 8;                          # the overlap bitmap
+var P_HM = 9;                          # hmtx, transformed
+var P_GL = 10;                         # glyf, plain
+var P_LO = 11;                         # loca, plain
+var P_TX = 12;                         # the collection's directory
+var g_part = 0;                        # their buffers, ECAP bytes each
+var g_plen: i64[13];
+
+var o_ng = 3;
+var o_opt = 0;
+var o_ifmt = 0;
+var o_more = 0;                        # bytes past the transformed glyf's own streams (or fewer)
+var o_nhm = 2;
+var o_locaolen = 8;
+var o_plain = 0;                       # 1: glyf and loca as they are, hmtx still transformed
+var o_headlen = 54;
+var o_hhealen = 36;
+var o_maxplen = 6;
+var o_flavor = 0x00010000;
+var o_skip = 0;                        # a tag left out
+
+var g_w = 0;                           # the container
+var g_wlen = 0;
+var g_nt = 0;
+var g_td = 0;                          # the inflated block
+var g_tdlen = 0;
+var g_out = 0;
+var g_size = 0;
+
+fn part(i): i64 { return g_part + i * ECAP; }
+
+fn nib(c): i64 {
+    if (c >= 65) { return c - 55; }
+    return c - 48;
+}
+
+# Append the hex string `s` at `dst`; spaces are skipped. Returns how many bytes.
+fn hex(dst, s): i64 {
+    var n = 0;
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (load8(s + i) == 32) { i = i + 1; } else {
+            store8(dst + n, nib(load8(s + i)) * 16 + nib(load8(s + i + 1)));
+            n = n + 1;
+            i = i + 2;
+        }
+    }
+    return n;
+}
+
+fn set(i, s): i64 {
+    store64(&g_plen + i * 8, hex(part(i), s));
+    return 0;
+}
+
+fn plen(i): i64 { return load64(&g_plen + i * 8); }
+
+# Glyph 0: a triangle (10,0) (10,20) (5,15). Glyph 1: glyph 0 moved by (5,6), with two bytes of program.
+# Glyph 2: empty.
+fn base(): i64 {
+    set(S_NC, "0001 FFFF 0000");
+    set(S_NP, "03");
+    set(S_FL, "0B 01 14");
+    set(S_GL, "0A 14 44 00 02");
+    set(S_CM, "0102 0000 0506");
+    set(S_BM, "40000000");
+    set(S_BB, "0001 0002 0003 0004");
+    set(S_IN, "B007");
+    set(S_OV, "");
+    set(P_HM, "03 0064 00C8");
+    set(P_GL, "0001 0005 0000 000A 0014 0002 0000 33 35 07 0A 05 14 05 00 FFFF 0001 0002 0003 0004 0102 0000 " +
+      "0506 0002 B007");
+    set(P_LO, "0000 000B 0015 0015");
+    set(P_TX, "");
+    o_ng = 3;
+    o_opt = 0;
+    o_ifmt = 0;
+    o_more = 0;
+    o_nhm = 2;
+    o_locaolen = 8;
+    o_plain = 0;
+    o_headlen = 54;
+    o_hhealen = 36;
+    o_maxplen = 6;
+    o_flavor = 0x00010000;
+    o_skip = 0;
+    return 0;
+}
+
+# ── the container ──
+fn put128(at, v): i64 {
+    var sh = 28;
+    while (sh > 0) {
+        if ((v >> sh) != 0) {
+            store8(g_w + at, ((v >> sh) & 127) | 128);
+            at = at + 1;
+        }
+        sh = sh - 7;
+    }
+    store8(g_w + at, v & 127);
+    return at + 1;
+}
+
+fn begin(): i64 {
+    memset(g_w, 0, 48);
+    put_u32(g_w, 0, 0x774F4632);
+    put_u32(g_w, 4, o_flavor);
+    g_wlen = 48;
+    g_nt = 0;
+    g_tdlen = 0;
+    return 0;
+}
+
+# One directory entry, by tag, with `dlen` bytes for the block (read from `src` unless it is 0).
+fn ent(tag, xf, olen, src, dlen, has_t): i64 {
+    if (tag == o_skip) { return 0; }
+    store8(g_w + g_wlen, 63 | (xf << 6));
+    put_u32(g_w, g_wlen + 1, tag);
+    g_wlen = put128(g_wlen + 5, olen);
+    if (has_t != 0) { g_wlen = put128(g_wlen, dlen); }
+    if (src != 0) { memcpy(g_td + g_tdlen, src, dlen); }
+    g_tdlen = g_tdlen + dlen;
+    g_nt = g_nt + 1;
+    return 0;
+}
+
+fn finish(): i64 {
+    put_u16(g_w, 12, g_nt);
+    memcpy(g_w + g_wlen, part(P_TX), plen(P_TX));
+    g_wlen = g_wlen + plen(P_TX);
+    put_u32(g_w, 8, g_wlen);
+    return 0;
+}
+
+# The transformed glyf at the end of the block: its head and streams.
+fn ent_glyf(): i64 {
+    var at = g_td + g_tdlen;
+    memset(at, 0, 36);
+    put_u16(at, 2, o_opt);
+    put_u16(at, 4, o_ng);
+    put_u16(at, 6, o_ifmt);
+    var i = 0;
+    while (i < 5) { put_u32(at, 8 + i * 4, plen(i)); i = i + 1; }
+    put_u32(at, 28, plen(S_BM) + plen(S_BB));
+    put_u32(at, 32, plen(S_IN));
+    var n = 36;
+    i = 0;
+    while (i < 9) { memcpy(at + n, part(i), plen(i)); n = n + plen(i); i = i + 1; }
+    return ent(REKHA_TAG_GLYF2, 0, 99, 0, n + o_more, 1);
+}
+
+fn small(tag, len): i64 {
+    var t: i64[8];
+    memset(&t, 0, 64);
+    if (tag == REKHA_TAG_HEAD2) { put_u16(&t, 50, o_ifmt); put_u32(&t, 8, 0x12345678); }
+    if (tag == REKHA_TAG_HHEA2) { put_u16(&t, 34, o_nhm); }
+    if (tag == REKHA_TAG_MAXP2) { put_u16(&t, 4, o_ng); }
+    return ent(tag, 0, len, &t, len, 0);
+}
+
+fn pair(): i64 {
+    if (o_plain != 0) {
+        ent(REKHA_TAG_GLYF2, 3, plen(P_GL), part(P_GL), plen(P_GL), 0);
+        return ent(REKHA_TAG_LOCA2, 3, plen(P_LO), part(P_LO), plen(P_LO), 0);
+    }
+    ent_glyf();
+    return ent(REKHA_TAG_LOCA2, 0, o_locaolen, 0, 0, 1);
+}
+
+# The whole font: glyf, loca, head, hhea, hmtx, maxp, in that order, and the collection's directory after.
+fn font(): i64 {
+    begin();
+    pair();
+    small(REKHA_TAG_HEAD2, o_headlen);
+    small(REKHA_TAG_HHEA2, o_hhealen);
+    ent(REKHA_TAG_HMTX2, 1, 99, part(P_HM), plen(P_HM), 1);
+    small(REKHA_TAG_MAXP2, o_maxplen);
+    return finish();
+}
+
+# Rebuild what is in g_w and g_td, over both patterns. Returns the size, 0 for a refusal.
+fn rebuild(): i64 {
+    var size: i64[2];
+    var h: i64[2];
+    var k = 0;
+    while (k < 2) {
+        var pat = 0xA5 - k * 0x4B;
+        memset(g_td + g_tdlen, pat, 64);
+        memset(g_w + g_wlen, pat, 64);
+        hb_sentinel(k);
+        var s = rekha_woff2_sfnt_size(g_w, g_wlen, g_td, g_tdlen);
+        store64(&size + k * 8, s);
+        g_h = 0;
+        memset(g_out, pat, s + 64);
+        var r = rekha_woff2_decode(g_w, g_wlen, g_td, g_tdlen, g_out, s);
+        check(r, s);
+        var i = 0;
+        while (i < s) { g_h = (g_h ^ load8(g_out + i)) * 1099511628211; i = i + 1; }
+        while (i < s + 64) {
+            if (load8(g_out + i) != pat) { g_spill = g_spill + 1; }
+            i = i + 1;
+        }
+        store64(&h + k * 8, g_h);
+        k = k + 1;
+    }
+    check(load64(&size), load64(&size + 8));
+    check(load64(&h), load64(&h + 8));
+    g_size = load64(&size);
+    return g_size;
+}
+var g_spill = 0;
+
+fn refused(): i64 { font(); return check(rebuild(), 0); }
+
+# A table of the face whose offset table is at `face`: its offset, and with `len` 1 its length; -1 for none.
+fn out_table(face, tag, len): i64 {
+    var n = rekha_rd_u16(g_out, face + 4);
+    var i = 0;
+    while (i < n) {
+        var d = face + 12 + i * 16;
+        if (rekha_rd_u32(g_out, d) == tag) { return rekha_rd_u32(g_out, d + 12 - (1 - len) * 4); }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn holds(face, tag, s): i64 {
+    var n = hex(g_tmp, s);
+    check(out_table(face, tag, 1), n);
+    var at = out_table(face, tag, 0);
+    var bad = 0;
+    var i = 0;
+    while (i < n) {
+        if (load8(g_out + at + i) != load8(g_tmp + i)) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return check(bad, 0);
+}
+var g_tmp = 0;
+
+fn t_numbers(): i64 {
+    g_sec = "A numbers";
+    check(rekha_w2_known_tag(0 - 1), 0);
+    check(rekha_w2_known_tag(0), 0x636D6170);          # cmap
+    check(rekha_w2_known_tag(62), 0x53696C6C);         # Sill
+    check(rekha_w2_known_tag(63), 0);
+    var v: i64[1];
+    # 255UInt16: 506 in its three spellings, and each form's ends (spec 3.1's own example)
+    var n = hex(g_tmp, "FFFD FE00 FD01FA FC FD0000 FDFFFF FF00 FEFF");
+    var want = 0;
+    var p = 0;
+    var k = 0;
+    while (p < n) {
+        if (k < 3)  { want = 506; }
+        if (k == 3) { want = 252; }
+        if (k == 4) { want = 0; }
+        if (k == 5) { want = 65535; }
+        if (k == 6) { want = 253; }
+        if (k == 7) { want = 761; }
+        var q = rekha_w2_rd255(g_tmp, p, n, &v);
+        check(load64(&v), want);
+        var e = p;
+        while (e < q) { check(rekha_w2_rd255(g_tmp, p, e, &v), 0 - 1); e = e + 1; }
+        p = q;
+        k = k + 1;
+    }
+    check(k, 8);
+    check(p, n);
+    # UIntBase128: the largest value, then one bit more, a leading zero, a sixth byte
+    n = hex(g_tmp, "8FFFFFFF7F");
+    check(rekha_w2_rd128(g_tmp, 0, n, &v), 5);
+    check(load64(&v), 0xFFFFFFFF);
+    var c = 0;
+    while (c < n) { check(rekha_w2_rd128(g_tmp, 0, c, &v), 0 - 1); c = c + 1; }
+    check(rekha_w2_rd128(g_tmp, 0, hex(g_tmp, "9080808000"), &v), 0 - 1);
+    check(rekha_w2_rd128(g_tmp, 0, hex(g_tmp, "8001"), &v), 0 - 1);
+    check(rekha_w2_rd128(g_tmp, 0, hex(g_tmp, "818080808000"), &v), 0 - 1);
+    return 0;
+}
+
+fn glyf_ok(glyf, loca): i64 {
+    font();
+    check(rebuild() != 0, 1);
+    holds(0, REKHA_TAG_GLYF2, glyf);
+    return holds(0, REKHA_TAG_LOCA2, loca);
+}
+
+# One composite, no program: `cm` comes through as it is.
+fn comp_ok(cm, whole, end): i64 {
+    base();
+    o_ng = 1;
+    o_nhm = 1;
+    o_locaolen = 4;
+    set(S_NC, "FFFF"); set(S_NP, ""); set(S_FL, ""); set(S_GL, ""); set(S_BM, "80000000"); set(S_IN, "");
+    set(S_CM, cm);
+    set(P_HM, "03 0064");
+    return glyf_ok(whole, end);
+}
+
+# One contour of 65,535 points on one spot, `ng` times over.
+fn big(ng): i64 {
+    base();
+    o_ng = ng;
+    o_nhm = 1;
+    set(P_HM, "03 0064");
+    var g = 0;
+    while (g < ng) {
+        hex(part(S_NC) + g * 2, "0001");
+        hex(part(S_NP) + g * 3, "FDFFFF");
+        memset(part(S_FL) + g * 65535, 1, 65535);
+        memset(part(S_GL) + g * 65536, 0, 65536);
+        g = g + 1;
+    }
+    store64(&g_plen + S_NC * 8, ng * 2);
+    store64(&g_plen + S_NP * 8, ng * 3);
+    store64(&g_plen + S_FL * 8, ng * 65535);
+    store64(&g_plen + S_GL * 8, ng * 65536);
+    set(S_CM, ""); set(S_BM, "00000000"); set(S_BB, ""); set(S_IN, "");
+    return 0;
+}
+
+fn t_glyf(): i64 {
+    g_sec = "B glyf";
+    base();
+    glyf_ok("0001 0005 0000 000A 0014 0002 0000 33 35 07 0A 05 14 05 00 FFFF 0001 0002 0003 0004 0102 0000 0506 " +
+      "0002 B007",
+      "0000 000B 0015 0015");
+    check(rekha_woff2_decode(g_w, g_wlen, g_td, g_tdlen, g_out, g_size - 1), 0);
+    check(rekha_woff2_decode(g_w, g_wlen, g_td, g_tdlen, 0, g_size), 0);
+    check(rekha_woff2_decode(g_w, g_wlen, g_td, g_tdlen + 1, g_out, g_size), 0);
+    check(rekha_woff2_sfnt_size(g_w, g_wlen, g_td, g_tdlen - 1), 0);
+
+    # a long loca; the box given for the triangle too; the overlap bit set, and clear
+    o_ifmt = 1;
+    o_locaolen = 16;
+    glyf_ok("0001 0005 0000 000A 0014 0002 0000 33 35 07 0A 05 14 05 00 FFFF 0001 0002 0003 0004 0102 0000 0506 " +
+      "0002 B007",
+      "00000000 00000016 0000002A 0000002A");
+    o_locaolen = 8;
+    refused();
+    base();
+    o_locaolen = 16;
+    refused();
+    base();
+    set(S_BM, "C0000000");
+    set(S_BB, "FFF6 FFEC 0064 00C8 0001 0002 0003 0004");
+    glyf_ok("0001 FFF6 FFEC 0064 00C8 0002 0000 33 35 07 0A 05 14 05 00 FFFF 0001 0002 0003 0004 0102 0000 0506 " +
+      "0002 B007",
+      "0000 000B 0015 0015");
+    set(S_BB, "FFF6 FFEC 0064 00");
+    refused();
+    base();
+    o_opt = 1;
+    refused();                                         # a bitmap promised and absent
+    set(S_OV, "80");
+    glyf_ok("0001 0005 0000 000A 0014 0002 0000 73 35 07 0A 05 14 05 00 FFFF 0001 0002 0003 0004 0102 0000 0506 " +
+      "0002 B007",
+      "0000 000B 0015 0015");
+    set(S_OV, "7F");
+    glyf_ok("0001 0005 0000 000A 0014 0002 0000 33 35 07 0A 05 14 05 00 FFFF 0001 0002 0003 0004 0102 0000 0506 " +
+      "0002 B007",
+      "0000 000B 0015 0015");
+    # the points in the two-byte spelling of 3, and a program of no bytes
+    base();
+    set(S_NP, "FD0003");
+    set(S_GL, "0A 14 44 00 00");
+    set(S_IN, "");
+    glyf_ok("0001 0005 0000 000A 0014 0002 0000 33 35 07 0A 05 14 05 00 FFFF 0001 0002 0003 0004 0102 0000 0506 0000",
+      "0000 000B 0014 0014");
+    # one point as far out as a coordinate goes, both ways
+    base();
+    set(S_NP, "01"); set(S_FL, "7F"); set(S_GL, "7FFF 7FFF 00 02");
+    glyf_ok("0001 7FFF 7FFF 7FFF 7FFF 0000 0000 01 7FFF 7FFF 00 FFFF 0001 0002 0003 0004 0102 0000 0506 0002 B007",
+      "0000 000A 0014 0014");
+    set(S_FL, "7C"); set(S_GL, "8000 8000 00 02");
+    glyf_ok("0001 8000 8000 8000 8000 0000 0000 01 8000 8000 00 FFFF 0001 0002 0003 0004 0102 0000 0506 0002 B007",
+      "0000 000A 0014 0014");
+    set(S_GL, "8001 0001 00 02"); refused();
+    set(S_GL, "0001 8001 00 02"); refused();
+    set(S_FL, "7F");
+    set(S_GL, "8000 0001 00 02"); refused();
+    set(S_GL, "0001 8000 00 02"); refused();
+    set(S_NP, "02"); set(S_FL, "7F7F");
+    set(S_GL, "7FFF 0001 0001 0001 00 02"); refused();
+    set(S_GL, "0001 7FFF 0001 0001 00 02"); refused();
+    set(S_FL, "7C7C");
+    set(S_GL, "8000 0001 0001 0001 00 02"); refused();
+    set(S_GL, "0001 8000 0001 0001 00 02"); refused();
+
+    # ⭐ every stream a byte longer and a byte shorter than the glyphs use
+    var i = 0;
+    while (i < 8) {
+        base();
+        store8(part(i) + plen(i), 0);
+        store64(&g_plen + i * 8, plen(i) + 1);
+        refused();
+        base();
+        store64(&g_plen + i * 8, plen(i) - 1);
+        refused();
+        i = i + 1;
+    }
+    # and every cut of the glyph stream, then of the table itself, whose own head says otherwise
+    var n = 0;
+    while (n < 5) { base(); store64(&g_plen + S_GL * 8, n); refused(); n = n + 1; }
+    base();
+    font();
+    var whole = 36 + 6 + 1 + 3 + 5 + 6 + 4 + 8 + 2;
+    n = 1;
+    while (n <= whole) { base(); o_more = 0 - n; refused(); n = n + 1; }
+    o_more = 1;
+    refused();
+
+    # the head's fields, and what a glyph may not be
+    base(); o_ng = 0; refused();
+    base(); o_ng = 2; refused();
+    base(); o_ng = 4; refused();
+    base(); o_ifmt = 2; refused();
+    base(); set(S_BM, ""); set(S_BB, ""); refused();
+    base(); set(S_NC, "0001 FFFE 0000"); refused();    # neither a count nor -1
+    base(); set(S_NP, "00"); refused();                # a contour of nothing
+    # an empty glyph's box
+    base(); set(S_BM, "60000000"); set(S_BB, "0001 0002 0003 0004 0001 0002 0003 0004"); refused();
+    base(); set(S_BM, "00000000"); set(S_BB, ""); refused();   # a composite without one
+    base(); set(S_CM, "0122 0000 0506"); refused();    # one more component, and no bytes for it
+
+    # a component's four transforms, its arguments as words, and two of them
+    comp_ok("0002 0000 0506", "FFFF 0001 0002 0003 0004 0002 0000 0506", "0000 0008");
+    comp_ok("0003 0000 0005 0006", "FFFF 0001 0002 0003 0004 0003 0000 0005 0006", "0000 0009");
+    comp_ok("000A 0000 0506 4000", "FFFF 0001 0002 0003 0004 000A 0000 0506 4000", "0000 0009");
+    comp_ok("0042 0000 0506 4000 2000", "FFFF 0001 0002 0003 0004 0042 0000 0506 4000 2000", "0000 000A");
+    comp_ok("0082 0000 0506 4000 0000 0000 2000", "FFFF 0001 0002 0003 0004 0082 0000 0506 4000 0000 0000 " +
+      "2000", "0000 000C");
+    comp_ok("0022 0000 0506 0002 0000 0708", "FFFF 0001 0002 0003 0004 0022 0000 0506 0002 0000 0708", "0000 000B");
+    # 256 components, and one too many
+    var c = 256;
+    while (c < 258) {
+        i = 0;
+        while (i < c) {
+            var more = "0022 0000 0506";
+            if (i + 1 == c) { more = "0002 0000 0506"; }
+            hex(part(S_CM) + i * 6, more);
+            i = i + 1;
+        }
+        store64(&g_plen + S_CM * 8, c * 6);
+        font();
+        rebuild();
+        if (c == 256) { check(out_table(0, REKHA_TAG_GLYF2, 1), 10 + 256 * 6); } else { check(g_size, 0); }
+        c = c + 1;
+    }
+
+    # 65,535 points; one more; and a glyf past what a short loca can reach
+    big(1);
+    o_locaolen = 4;
+    font();
+    check(rebuild() != 0, 1);
+    check(out_table(0, REKHA_TAG_GLYF2, 1), 65550);
+    set(S_NC, "0002");
+    set(S_NP, "FDFFFF 01");
+    refused();
+    big(2);
+    o_locaolen = 6;
+    refused();
+    o_ifmt = 1;
+    o_locaolen = 12;
+    font();
+    check(rebuild() != 0, 1);
+    holds(0, REKHA_TAG_LOCA2, "00000000 0001000E 0002001C");
+    return 0;
+}
+
+fn hmtx_ok(hm, want): i64 {
+    set(P_HM, hm);
+    font();
+    check(rebuild() != 0, 1);
+    return holds(0, REKHA_TAG_HMTX2, want);
+}
+
+fn t_hmtx(): i64 {
+    g_sec = "C hmtx";
+    o_plain = 0;
+    var plain = 0;
+    while (plain < 2) {
+        base();
+        o_plain = plain;
+        # both sets of bearings from the glyphs, then each from the table
+        hmtx_ok("03 0064 00C8", "0064 0005 00C8 0001 0000");
+        hmtx_ok("01 0064 00C8 FFF7", "0064 0005 00C8 0001 FFF7");
+        hmtx_ok("02 0064 00C8 0007 0008", "0064 0007 00C8 0008 0000");
+        o_nhm = 3;
+        hmtx_ok("01 0064 00C8 012C", "0064 0005 00C8 0001 012C 0000");
+        o_nhm = 1;
+        hmtx_ok("03 0064", "0064 0005 0001 0000");
+        o_nhm = 0;
+        set(P_HM, "03"); refused();
+        o_nhm = 4;
+        set(P_HM, "03 0064 00C8 012C 0190"); refused();
+        o_nhm = 2;
+        set(P_HM, ""); refused();
+        set(P_HM, "00 0064 00C8 0007 0008 0009"); refused();   # nothing left out
+        set(P_HM, "07 0064 00C8"); refused();                  # a reserved bit
+        set(P_HM, "83 0064 00C8"); refused();
+        set(P_HM, "03 0064 00"); refused();
+        set(P_HM, "03 0064 00C8 00"); refused();
+        set(P_HM, "01 0064 00C8 FF"); refused();
+        set(P_HM, "02 0064 00C8 0007"); refused();
+        set(P_HM, "03 0064 00C8");
+        o_hhealen = 35; refused();
+        o_hhealen = 36;
+        o_skip = REKHA_TAG_HHEA2; refused();
+        plain = plain + 1;
+    }
+    # over a plain glyf, the glyph count and loca's form come from maxp and head
+    o_skip = REKHA_TAG_MAXP2; refused();
+    o_skip = REKHA_TAG_HEAD2; refused();
+    o_skip = 0;
+    o_maxplen = 5; refused();
+    o_maxplen = 6;
+    o_headlen = 53; refused();
+    o_headlen = 54;
+    o_ifmt = 2; refused();
+    o_ifmt = 1; refused();                             # four long entries are not there
+    set(P_LO, "00000000 00000016 0000002A 0000002A");
+    hmtx_ok("03 0064 00C8", "0064 0005 00C8 0001 0000");
+    # a glyph that starts too near the end for its box, and one whose offsets run backwards: no bearing to read
+    set(P_LO, "00000000 00000021 0000002A 0000002A");
+    hmtx_ok("03 0064 00C8", "0064 0005 00C8 0000 0000");
+    set(P_LO, "00000016 00000000 0000002A 0000002A");
+    hmtx_ok("03 0064 00C8", "0064 0000 00C8 0005 0000");
+    # the transform is glyf's: without one there is nothing to read bearings from
+    begin();
+    small(REKHA_TAG_HEAD2, 54);
+    small(REKHA_TAG_HHEA2, 36);
+    ent(REKHA_TAG_HMTX2, 1, 99, part(P_HM), plen(P_HM), 1);
+    small(REKHA_TAG_MAXP2, 6);
+    finish();
+    check(rebuild(), 0);
+    # and a head too short to hold a checksum adjustment is copied as it is
+    begin();
+    small(REKHA_TAG_HEAD2, 8);
+    finish();
+    check(rebuild(), 12 + 16 + 8);
+    holds(0, REKHA_TAG_HEAD2, "0000000000000000");
+    return 0;
+}
+
+fn lens(a, b): i64 {
+    begin();
+    ent(0x63767420, 0, a, 0, a, 0);
+    if (b >= 0) { ent(0x6670676D, 0, b, 0, b, 0); }
+    return finish();
+}
+
+fn t_dir(): i64 {
+    g_sec = "D directory";
+    base();
+    font();
+    check(rekha_woff2_face_count(g_w, g_wlen), 1);
+    check(rekha_woff2_face_count(0, g_wlen), 0);
+    check(rekha_woff2_block_size(g_w, g_wlen), g_tdlen);
+    check(rekha_woff2_block_size(0, g_wlen), 0);
+    check(rekha_woff2_block_size(g_w, g_wlen - 1), 0);
+    check(rekha_w2_dir(0, g_wlen, g_tmp, 6, g_tmp + 8192), 0);
+    check(rekha_w2_dir(g_w, 47, g_tmp, 6, g_tmp + 8192), 0);
+    check(rekha_w2_dir(g_w, g_wlen, g_tmp, 6, g_tmp + 8192), 6);
+    check(rekha_w2_dir(g_w, g_wlen, g_tmp, 5, g_tmp + 8192), 0);
+    put_u16(g_w, 12, 0);
+    check(rekha_w2_dir(g_w, g_wlen, g_tmp, 6, g_tmp + 8192), 0);
+    check(rekha_woff2_face_count(g_w, g_wlen), 0);
+    put_u16(g_w, 12, 513);
+    check(rekha_w2_dir(g_w, g_wlen, g_tmp, 600, g_tmp + 8192), 0);
+    check(rekha_woff2_face_count(g_w, g_wlen), 0);
+    # every cut of the directory, as the file's length and as the length the file gives itself
+    font();
+    var whole = g_wlen;
+    var k = 0;
+    while (k < whole) {
+        put_u32(g_w, 8, whole);
+        check(rekha_woff2_face_count(g_w, k), 0);
+        put_u32(g_w, 8, k);
+        check(rekha_woff2_face_count(g_w, whole), 0);
+        k = k + 1;
+    }
+    put_u32(g_w, 8, whole);
+    check(rekha_woff2_face_count(g_w, whole), 1);
+
+    # lengths: past 31 bits, together past them, past the whole-file cap, and exactly at it
+    lens(0x80000000, 0 - 1);
+    check(rekha_woff2_face_count(g_w, g_wlen), 0);
+    lens(0x7FFFFFFF, 0 - 1);
+    check(rekha_woff2_face_count(g_w, g_wlen), 1);
+    check(rekha_woff2_block_size(g_w, g_wlen), 0);
+    lens(0x7FFFFFFF, 1);
+    check(rekha_woff2_face_count(g_w, g_wlen), 0);
+    begin();
+    ent(REKHA_TAG_HMTX2, 1, 0x80000000, 0, 1, 1);
+    finish();
+    check(rekha_woff2_face_count(g_w, g_wlen), 0);
+    lens(REKHA_WOFF2_MAXSIZE - 28, 0 - 1);
+    check(rekha_woff2_sfnt_size(g_w, g_wlen, g_td, g_tdlen), REKHA_WOFF2_MAXSIZE);
+    lens(REKHA_WOFF2_MAXSIZE - 27, 0 - 1);
+    check(rekha_woff2_sfnt_size(g_w, g_wlen, g_td, g_tdlen), 0);
+    # inflating: nothing to inflate, nowhere to put it, too little room
+    lens(0, 0 - 1);
+    check(rekha_woff2_inflate(g_w, g_wlen, g_out, 64), 0);
+    lens(8, 0 - 1);
+    check(rekha_woff2_inflate(g_w, g_wlen, 0, 8), 0);
+    check(rekha_woff2_inflate(g_w, g_wlen, g_out, 7), 0);
+    check(rekha_woff2_inflate(0, g_wlen, g_out, 8), 0);
+    check(rekha_woff2_sfnt_size(0, g_wlen, g_td, 8), 0);
+    check(rekha_woff2_decode(0, g_wlen, g_td, 8, g_out, 64), 0);
+
+    # one tag twice; loca first; loca alone; glyf alone; the pair in two versions; a loca with bytes
+    lens(4, 4);
+    check(rekha_woff2_face_count(g_w, g_wlen), 1);
+    put_u32(g_w, 55, 0x63767420);
+    check(rekha_woff2_face_count(g_w, g_wlen), 0);
+    base();
+    begin();
+    ent(REKHA_TAG_LOCA2, 3, 8, part(P_LO), 8, 0);
+    ent(REKHA_TAG_GLYF2, 3, plen(P_GL), part(P_GL), plen(P_GL), 0);
+    finish();
+    check(rebuild(), 0);
+    o_skip = REKHA_TAG_LOCA2; refused();
+    o_skip = REKHA_TAG_GLYF2; refused();
+    o_skip = 0;
+    begin();
+    ent_glyf();
+    ent(REKHA_TAG_LOCA2, 3, 8, part(P_LO), 8, 0);
+    finish();
+    check(rebuild(), 0);
+    begin();
+    ent_glyf();
+    ent(REKHA_TAG_LOCA2, 0, 8, part(P_LO), 1, 1);
+    finish();
+    check(rebuild(), 0);
+    # and only the transform versions the format defines
+    var x = 0;
+    while (x < 4) {
+        begin();
+        ent(REKHA_TAG_HMTX2, x, 4, part(P_HM), 4, x & 1);
+        finish();
+        check(rekha_woff2_face_count(g_w, g_wlen), (3 - x) / 2);
+        begin();
+        ent(REKHA_TAG_HEAD2, x, 4, part(P_HM), 4, 0);
+        finish();
+        check(rekha_woff2_face_count(g_w, g_wlen), (3 - x) / 3);
+        begin();
+        ent(REKHA_TAG_GLYF2, x, 4, part(P_HM), 4, (3 - x) / 3);
+        ent(REKHA_TAG_LOCA2, x, 4, part(P_HM), 0, (3 - x) / 3);
+        finish();
+        check(rekha_woff2_face_count(g_w, g_wlen), (x == 0) + (x == 3));
+        x = x + 1;
+    }
+    return 0;
+}
+
+# glyf 0, loca 1, head 2, hhea 3, hmtx 4, maxp 5, and a second head 6
+fn coll(tail): i64 {
+    base();
+    o_flavor = TTCF;
+    set(P_TX, tail);
+    begin();
+    pair();
+    small(REKHA_TAG_HEAD2, 54);
+    small(REKHA_TAG_HHEA2, 36);
+    ent(REKHA_TAG_HMTX2, 1, 99, part(P_HM), plen(P_HM), 1);
+    small(REKHA_TAG_MAXP2, 6);
+    small(REKHA_TAG_HEAD2, 54);
+    return finish();
+}
+
+fn coll_bad(tail): i64 { coll(tail); return check(rebuild(), 0); }
+
+fn t_coll(): i64 {
+    g_sec = "E collections";
+    coll("00010000 02 06 00010000 00 01 02 03 04 05 06 00010000 05 04 03 06 01 00");
+    check(rekha_woff2_face_count(g_w, g_wlen), 2);
+    # header 20, two directories of 6, then glyf 42 (44), loca 8, head 54 (56), hhea 36, hmtx 10 (12), maxp 6 (8), head
+    check(rebuild(), 20 + 2 * 108 + 44 + 8 + 56 + 36 + 12 + 8 + 56);
+    check(rekha_ttc_count(g_out, g_size), 2);
+    check(rekha_rd_u32(g_out, 12), 20);
+    check(rekha_rd_u32(g_out, 16), 128);
+    var face = 20;
+    while (face <= 128) {
+        holds(face, REKHA_TAG_GLYF2, "0001 0005 0000 000A 0014 0002 0000 33 35 07 0A 05 14 05 00 FFFF 0001 0002 " +
+          "0003 0004 0102 0000 0506 0002 B007");
+        holds(face, REKHA_TAG_HMTX2, "0064 0005 00C8 0001 0000");
+        check(out_table(face, REKHA_TAG_GLYF2, 0), 236);
+        check(out_table(face, REKHA_TAG_HMTX2, 0), 380);
+        # the directory in tag order, whatever order the face named its tables in
+        var i = 1;
+        while (i < 6) {
+            check(rekha_rd_u32(g_out, face + 12 + i * 16) > rekha_rd_u32(g_out, face - 4 + i * 16), 1);
+            i = i + 1;
+        }
+        face = face + 108;
+    }
+    check(out_table(20, REKHA_TAG_HEAD2, 0), 288);
+    check(out_table(128, REKHA_TAG_HEAD2, 0), 400);
+    # every cut of the collection's own directory
+    var tail = plen(P_TX);
+    var whole = g_wlen;
+    var k = whole - tail;
+    while (k < whole) {
+        put_u32(g_w, 8, k);
+        check(rekha_woff2_face_count(g_w, whole), 0);
+        k = k + 1;
+    }
+
+    coll_bad("00010000 00");                           # no face; 257 faces; a face of nothing
+    coll_bad("00010000 FF04");
+    coll_bad("00010000 01 00 00010000");
+    begin();                                           # 257 of them with nothing else wrong, and 256
+    ent(0x41414141, 0, 0, 0, 0, 0);
+    var many = 257;
+    while (many >= 256) {
+        var mp = hex(part(P_TX), "00010000 FF04");
+        store8(part(P_TX) + 5, many - 253);
+        var mf = 0;
+        while (mf < many) { mp = mp + hex(part(P_TX) + mp, "01 00010000 00"); mf = mf + 1; }
+        store64(&g_plen + P_TX * 8, mp);
+        g_wlen = 48 + 6;
+        finish();
+        check(rekha_woff2_face_count(g_w, g_wlen), (257 - many) * 256);
+        many = many - 1;
+    }
+    coll_bad("00010000 01 08 00010000 00 01 02 03 04 05 06 06");   # more tables than there are
+    coll_bad("00010000 02 06 00010000 00 01 02 03 04 05 06 00010000 00 01 07 03 04 05");   # table 7
+    coll_bad("00010000 01 07 00010000 00 01 02 03 04 05 06");      # two heads in one face
+    coll_bad("00010000 01 06 00010000 00 01 02 03 04 05");         # a table no face names
+    coll_bad("00010000 02 06 00010000 00 01 02 03 04 05 05 00010000 00 06 03 04 05");      # glyf without loca
+    coll_bad("00010000 02 06 00010000 00 01 02 03 04 05 05 00010000 01 06 03 04 05");      # and the reverse
+    # in the directory: a glyf's loca must be next, and in the same version
+    base();
+    o_flavor = TTCF;
+    set(P_TX, "00010000 01 03 00010000 00 01 02");
+    var v = 0;
+    while (v < 4) {
+        begin();
+        ent(REKHA_TAG_GLYF2, 3, plen(P_GL), part(P_GL), plen(P_GL), 0);
+        if (v == 0) { ent(REKHA_TAG_LOCA2, 3, 8, part(P_LO), 8, 0); }
+        if (v == 1) { small(REKHA_TAG_HEAD2, 54); ent(REKHA_TAG_LOCA2, 3, 8, part(P_LO), 8, 0); }
+        if (v == 2) { ent(REKHA_TAG_LOCA2, 0, 8, 0, 0, 1); }
+        if (v == 3) { ent(REKHA_TAG_LOCA2, 3, 8, part(P_LO), 8, 0); ent(REKHA_TAG_GLYF2, 3, 4, part(P_GL), 4, 0); }
+        if (v != 1 && v != 3) { small(REKHA_TAG_HEAD2, 54); }
+        finish();
+        check(rekha_woff2_face_count(g_w, g_wlen), (v == 0) + 0);
+        v = v + 1;
+    }
+    # two faces with a glyf each, and one that pairs the first's with the second's loca
+    set(P_TX, "00010000 02 02 00010000 00 01 02 00010000 02 03");
+    v = 0;
+    while (v < 2) {
+        begin();
+        pair();
+        o_plain = 1;
+        pair();
+        o_plain = 0;
+        if (v == 1) { store8(part(P_TX) + 11, 3); store8(part(P_TX) + 18, 1); }
+        finish();
+        check(rekha_woff2_face_count(g_w, g_wlen), 2 - v * 2);
+        if (v == 0) {
+            check(rebuild(), 20 + 2 * 44 + 44 + 8 + 44 + 8);
+            holds(20, REKHA_TAG_LOCA2, "0000 000B 0015 0015");
+            holds(64, REKHA_TAG_LOCA2, "0000 000B 0015 0015");
+        }
+        v = v + 1;
+    }
+    # 33 tables named by every face: 248 faces are within the 8,192 a collection may name, 249 are not
+    var nf = 248;
+    while (nf <= 249) {
+        begin();
+        var t = 0;
+        while (t < 33) { ent(0x41414141 + t, 0, 0, 0, 0, 0); t = t + 1; }
+        var p = hex(part(P_TX), "00010000");
+        store8(part(P_TX) + p, nf);
+        p = p + 1;
+        var f = 0;
+        while (f < nf) {
+            p = p + hex(part(P_TX) + p, "21 00010000");
+            t = 0;
+            while (t < 33) { store8(part(P_TX) + p + t, t); t = t + 1; }
+            p = p + 33;
+            f = f + 1;
+        }
+        store64(&g_plen + P_TX * 8, p);
+        finish();
+        check(rekha_woff2_face_count(g_w, g_wlen), nf * (249 - nf));
+        nf = nf + 1;
+    }
+    return 0;
+}
+
+fn t_memory(): i64 {
+    g_sec = "F memory";
+    var c = 0;
+    while (c < 2) {
+        base();
+        if (c == 0) { font(); } else { coll("00010000 02 06 00010000 00 01 02 03 04 05 06 00010000 05 04 03 06 " +
+              "01 00"); }
+        var full = rebuild();
+        check(full != 0, 1);
+        g_pool_refuse_at = 0 - 1;
+        hb_sentinel(0);
+        g_pool_blocks = 0;
+        check(rekha_woff2_decode(g_w, g_wlen, g_td, g_tdlen, g_out, full), full);
+        var blocks = g_pool_blocks;
+        check(blocks, 5);                              # context, entries, faces, indices, stream state
+        var k = 0;
+        while (k < blocks) {
+            hb_sentinel(0);
+            g_pool_blocks = 0;
+            g_pool_refuse_at = k;
+            check(rekha_woff2_decode(g_w, g_wlen, g_td, g_tdlen, g_out, full), 0);
+            g_pool_blocks = 0;
+            check(rekha_woff2_sfnt_size(g_w, g_wlen, g_td, g_tdlen), 0);
+            k = k + 1;
+        }
+        g_pool_refuse_at = 0 - 1;
+        c = c + 1;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    g_prog = "woff2_edge_test";
+    g_pool = alloc(HB_POOL_CAP);
+    HB_BLOCK_GAP = 64;
+    sd_alloc_set(&hb_hook);
+    g_part = alloc(13 * ECAP);
+    g_w = alloc(65536);
+    g_td = alloc(ECAP * 2);
+    g_out = alloc(ECAP * 2);
+    g_tmp = alloc(65536);
+    t_numbers();
+    t_glyf();
+    t_hmtx();
+    t_dir();
+    t_coll();
+    t_memory();
+    g_sec = "end";
+    check(g_spill, 0);
+    check(g_pool_over, 0);
+    hb_puts(1, "woff2_edge_test: ");
+    fmt_int_fd(1, g_n);
+    hb_puts(1, " checks\n");
+    if (g_fails == 0) { hb_puts(1, "woff2_edge_test: PASS (numbers, glyf, hmtx, directory, collections, memory)\n"); }
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

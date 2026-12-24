@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cff_stdenc.py — the CFF Standard Encoding, and what rekha checks itself against.
+"""cff_stdenc.py — the CFF Standard Encoding and the Expert charsets, and what rekha checks itself against.
 
     python3 scripts/cff_stdenc.py emit   [out.cyr]   # write programs/cff_stdenc_vectors.cyr
     python3 scripts/cff_stdenc.py verify             # cross-check the table against fontTools
@@ -19,11 +19,24 @@ fresh emit, exactly as it does for programs/woff2_vectors.cyr and fonts/face_dat
 against an independent implementation. fontTools is NOT a dependency of this repo and CI does not
 run that mode.
 
+THE EXPERT CHARSETS (1.2.4), which a `seac` resolves that SID through when a font names one of them: glyph
+order as runs of SIDs, first and last. `emit` writes, for the 149 SIDs Standard Encoding can name, the glyph
+each charset has it at, and `verify` holds both lists to fontTools' too.
+
 THE TABLE. `code<TAB>SID`, 256 rows. SID 0 is .notdef, which is also what an unassigned code means.
 Verified against fontTools 4.65.0 on 2026-09-20: 149 assigned codes, codes 32..126 running to SIDs
 1..95 contiguously.
 """
 import sys
+
+EXPERT = {
+    1: [(0, 1), (229, 238), (13, 15), (99, 99), (239, 248), (27, 28), (249, 266), (109, 110), (267, 318),
+        (158, 158), (155, 155), (163, 163), (319, 326), (150, 150), (164, 164), (169, 169), (327, 378)],
+    2: [(0, 1), (231, 232), (235, 238), (13, 15), (99, 99), (239, 248), (27, 28), (249, 251), (253, 266),
+        (109, 110), (267, 270), (272, 272), (300, 302), (305, 305), (314, 315), (158, 158), (155, 155),
+        (163, 163), (320, 326), (150, 150), (164, 164), (169, 169), (327, 346)],
+}
+SEAC_SIDS = 149
 
 STD_ENCODING = """\
 0	0
@@ -294,6 +307,11 @@ def table():
     return out
 
 
+def expert(cset):
+    """The SIDs of predefined charset `cset` in glyph order."""
+    return [sid for a, b in EXPERT[cset] for sid in range(a, b + 1)]
+
+
 def emit(path):
     tab = table()
     src = [
@@ -313,6 +331,17 @@ def emit(path):
     # is stable on this one (both checked).
     for code, sid in enumerate(tab):
         src.append("    store64(p + %d, %d);" % (code * 8, sid))
+    src += ["    return 0;", "}", "",
+            "# The glyph predefined charset `cset` (1 Expert, 2 ExpertSubset) has each SID at, 0 for none: `p` is",
+            "# 150 i64, indexed by SID.",
+            "fn cff_expert_fill(p, cset): i64 {",
+            "    var i = 0;",
+            "    while (i < 150) { store64(p + i * 8, 0); i = i + 1; }"]
+    for cset in (1, 2):
+        src.append("    if (cset == %d) {" % cset)
+        src += ["        store64(p + %d, %d);" % (sid * 8, expert(cset).index(sid))
+                for sid in range(1, SEAC_SIDS + 1) if sid in expert(cset)]
+        src.append("    }")
     src += ["    return 0;", "}", ""]
     open(path, "w").write("\n".join(src))
     print("wrote %s (256 codes, %d assigned)" % (path, sum(1 for v in tab if v)))
@@ -321,7 +350,7 @@ def emit(path):
 def verify():
     try:
         from fontTools.encodings.StandardEncoding import StandardEncoding
-        from fontTools.cffLib import cffStandardStrings
+        from fontTools.cffLib import cffExpertSubsetStrings, cffIExpertStrings, cffStandardStrings
     except ImportError:
         print("fontTools is not installed; `verify` needs it. (CI does not run this mode.)")
         return 2
@@ -339,6 +368,12 @@ def verify():
         return 1
     print("the embedded table matches fontTools exactly: all 256 codes, %d assigned"
           % sum(1 for v in want if v))
+    assert max(want) == SEAC_SIDS
+    for cset, names in ((1, cffIExpertStrings), (2, cffExpertSubsetStrings)):
+        if expert(cset) != [sid[n] for n in names]:
+            print("MISMATCH in predefined charset %d" % cset)
+            return 1
+    print("both Expert charsets match fontTools exactly: %d and %d glyphs" % (len(expert(1)), len(expert(2))))
     return 0
 
 

@@ -1,0 +1,616 @@
+# programs/hint_ops_test.cyr — RUN test: every TrueType opcode at the edges of its operands (1.2.4).
+#
+# hint_test holds what each instruction computes to FreeType's answers. This holds what each does when it is
+# given too little, too much or nonsense, which scripts/branch_cov.py showed no suite did for most of them:
+#
+#   A depth     all 256 opcodes over every stack too shallow for them (refused, "stack underflow"), and over
+#               one just deep enough. ⭐ The depth left is held to OPS_POP and OPS_PUSH, the instruction set's
+#               own arities (FreeType's, ref2143/ttinterp.c:407), not to what rekha does; and the values
+#               below the operands must be where they were.
+#   B full      each opcode that leaves more than it takes, on a stack with no room and with exactly enough.
+#   C operands  every combination of eight extreme values over the operands of each opcode, in eight states of
+#               the machine. ⭐ Twice, over memory holding two different patterns: a read outside what the
+#               context owns, or of a value nothing set, answers differently. A refusal has a code and a name,
+#               an acceptance neither.
+#   D names     each index, count and selector out of its range, refused by its own name.
+#   E cut       programs that end inside an instruction, a skipped branch or a definition, over two tails.
+#   F machine   definitions that nest, overflow or fail, calls without end, and no program or context at all.
+#
+# Exit code = failed checks (capped at 255).
+
+include "programs/prelude.cyr"
+include "lib/sync.cyr"
+include "lib/sankoch.cyr"
+include "src/woff.cyr"
+include "src/woff2.cyr"
+include "fonts/face_data.cyr"
+include "programs/hb_harness.cyr"
+include "programs/seed_fonts.cyr"
+
+# How many values each opcode takes: a digit, `u` for one no font may run undefined (and DEBUG), `p` for a push from the
+# program itself. The loop's instructions as they are at loop 1; DELTAs, CINDEX and MINDEX their count alone.
+var OPS_POP = "0000002222220005111111110010111111020112u12110110011111121221022" +
+    "pp2121112220000u2222221110221111222211111111111121111111220u0011" +
+    "122uu1221132212uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuupppppppppppppppp" +
+    "1111111111111111111111111111111122222222222222222222222222222222";
+# And leaves: a digit, `v` for one its operands decide, `f` for flow, which needs a program around it.
+var OPS_PUSH = "000000000000220000000000000ff00020021vv000ffff000000000000000000" +
+    "000101110111100011111111ff111v0011111111111111110vvvvv00ff000000" +
+    "000000001f311000001000000000000000000000000000001234567812345678" +
+    "0000000000000000000000000000000000000000000000000000000000000000";
+
+var g_seed = 0;
+var g_ctx = 0;
+var PB = 0;                            # the program
+
+fn str_is(a, b): i64 {
+    if (a == 0) { return 0; }
+    if (strlen(a) != strlen(b)) { return 0; }
+    var i = 0;
+    while (i < strlen(b)) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# A clean machine holding glyph 1 (8 points, 2 contours) at 12 ppem, in state `st`: the zone pointers in the
+# glyph for st < 4 and in the twilight zone from 4 on; the vectors along x, along y, or 45 degrees apart, with
+# the freedom on the diagonal and then the projection.
+fn ops_state(st): i64 {
+    rekha_hint_glyph(g_ctx, 1);
+    rekha_hint_reset(g_ctx);
+    var n = 0;
+    if (st >= 4) { store8(PB, 0xB0); store8(PB + 1, 0); store8(PB + 2, 0x16); n = 3; }
+    var v = st % 4;
+    if (v == 1) { store8(PB + n, 0x00); n = n + 1; }
+    if (v == 2) {                                      # freedom (1, 1) / sqrt 2, projection x
+        store8(PB + n, 0xB9); put_u16(PB, n + 1, 0x2D41); put_u16(PB, n + 3, 0x2D41); store8(PB + n + 5, 0x0B);
+        n = n + 6;
+    }
+    if (v == 3) {                                      # projection (1, 1) / sqrt 2, freedom y
+        store8(PB + n, 0xB9); put_u16(PB, n + 1, 0x2D41); put_u16(PB, n + 3, 0x2D41); store8(PB + n + 5, 0x0A);
+        store8(PB + n + 6, 0x04);
+        n = n + 7;
+    }
+    check(rekha_hint_run(g_ctx, PB, 0, n), 1);
+    check(rekha_hint_depth(g_ctx), 0);
+    return 0;
+}
+
+fn op_run(op): i64 {
+    store8(PB, op);
+    return rekha_hint_run(g_ctx, PB, 0, 1);
+}
+
+# The refusal just recorded is `detail`.
+fn named(detail): i64 {
+    check(rekha_hint_error(g_ctx), REKHA_ERR_BAD_HINT);
+    return check(str_is(rekha_hint_error_detail(g_ctx), detail), 1);
+}
+
+fn ops_depth(): i64 {
+    g_sec = "A depth";
+    var op = 0;
+    while (op < 256) {
+        var pops = load8(OPS_POP + op) - 48;
+        var push = load8(OPS_PUSH + op) - 48;
+        if (load8(OPS_POP + op) == 117) {              # u: refused whatever is there
+            ops_state(0);
+            check(op_run(op), 0);
+            check(rekha_hint_error(g_ctx), REKHA_ERR_BAD_HINT);
+        } elif (load8(OPS_POP + op) != 112) {
+            var d = 0;
+            while (d < pops) {
+                ops_state(0);
+                var k = 0;
+                while (k < d) { rekha_hint_push(g_ctx, 1); k = k + 1; }
+                check(op_run(op), 0);
+                named("stack underflow");
+                d = d + 1;
+            }
+            if (push >= 0 && push <= 9) {
+                # the operands all 1, over 11, 12, 13: a sound point, contour, zone, slot, control value
+                ops_state(0);
+                rekha_hint_push(g_ctx, 11); rekha_hint_push(g_ctx, 12); rekha_hint_push(g_ctx, 13);
+                d = 0;
+                while (d < pops) { rekha_hint_push(g_ctx, 1); d = d + 1; }
+                if (op_run(op) == 1) {
+                    if (op != 0x22) {                  # CLEAR takes all there is
+                        check(rekha_hint_depth(g_ctx), 3 + push);
+                        check(rekha_hint_at(g_ctx, 0), 11);
+                        check(rekha_hint_at(g_ctx, 1), 12);
+                        check(rekha_hint_at(g_ctx, 2), 13);
+                    } else {
+                        check(rekha_hint_depth(g_ctx), 0);
+                    }
+                    g_accepted = g_accepted + 1;
+                } else {
+                    check(rekha_hint_error(g_ctx) != REKHA_OK, 1);
+                    g_refused = g_refused + 1;
+                }
+            }
+        }
+        op = op + 1;
+    }
+    return 0;
+}
+var g_accepted = 0;
+var g_refused = 0;
+
+fn ops_full(): i64 {
+    g_sec = "B full";
+    var cap = load64(g_ctx + HC_STKCAP);
+    var op = 0;
+    while (op < 256) {
+        var pops = load8(OPS_POP + op) - 48;
+        if (load8(OPS_POP + op) == 112) { pops = 0; }
+        var push = load8(OPS_PUSH + op) - 48;
+        if (op == 0x40 || op == 0x41) { push = 1; }    # NPUSHB and NPUSHW, of one
+        if (pops >= 0 && pops <= 9 && push <= 9 && push > pops) {
+            var room = 0;
+            while (room <= push - pops) {
+                ops_state(0);
+                var k = 0;
+                while (k < cap - room) { rekha_hint_push(g_ctx, 5); k = k + 1; }
+                check(rekha_hint_depth(g_ctx), cap - room);
+                memset(PB, 1, 32);
+                store8(PB, op);
+                var n = 1;
+                if (op == 0x40) { n = 3; }
+                if (op == 0x41) { n = 4; }
+                if (op >= 0xB0 && op <= 0xB7) { n = 1 + push; }
+                if (op >= 0xB8 && op <= 0xBF) { n = 1 + push * 2; }
+                var fits = 0;
+                if (room == push - pops) { fits = 1; }
+                check(rekha_hint_run(g_ctx, PB, 0, n), fits);
+                if (fits == 1) { check(rekha_hint_depth(g_ctx), cap); } else { named("stack overflow"); }
+                room = room + 1;
+            }
+        }
+        op = op + 1;
+    }
+    return 0;
+}
+
+# Everything the context holds that a program can have written.
+fn ops_digest(r): i64 {
+    g_h = 0xcbf29ce484222325;
+    hb_fold(r);
+    hb_fold(rekha_hint_error(g_ctx));
+    var d = rekha_hint_depth(g_ctx);
+    hb_fold(d);
+    var i = 0;
+    while (i < d) { hb_fold(rekha_hint_at(g_ctx, i)); i = i + 1; }
+    i = 0;
+    while (i < REKHA_GS_COUNT) { hb_fold(rekha_hint_gs(g_ctx, i)); i = i + 1; }
+    i = 0;
+    while (i < 4) { hb_fold(rekha_hint_cvt_px(g_ctx, i)); hb_fold(rekha_hint_storage(g_ctx, i)); i = i + 1; }
+    var z = 0;
+    while (z < 2) {
+        i = 0;
+        while (i < 12) {
+            var f = 0;
+            while (f < REKHA_PT_COUNT) {
+                hb_fold(rekha_hint_point(g_ctx, z, i, f));
+                f = f + 1;
+            }
+            i = i + 1;
+        }
+        z = z + 1;
+    }
+    return g_h;
+}
+var g_vals = 0;
+
+# Every opcode of `lo`..`hi`, every state, every combination of operands, folded into one digest per opcode at
+# `out`. Returns how many programs ran.
+fn ops_operands(out): i64 {
+    var ran = 0;
+    var op = 0;
+    while (op < 256) {
+        var h = 0;
+        var pops = load8(OPS_POP + op) - 48;
+        if (pops >= 0 && pops <= 9) {
+            # eight values an operand; ISECT's five and ROLL's three take the first four
+            var nv = 8;
+            if (pops > 2) { nv = 4; }
+            var combos = 1;
+            var d = 0;
+            while (d < pops) { combos = combos * nv; d = d + 1; }
+            var st = 0;
+            while (st < 8) {
+                var c = 0;
+                while (c < combos) {
+                    rekha_hint_glyph(g_ctx, 1);
+                    ops_state(st);
+                    var left = c;
+                    d = 0;
+                    while (d < pops) {
+                        rekha_hint_push(g_ctx, load64(g_vals + (left % nv) * 8));
+                        left = left / nv;
+                        d = d + 1;
+                    }
+                    var r = op_run(op);
+                    if (r == 0) {
+                        if (rekha_hint_error(g_ctx) == REKHA_OK || rekha_hint_error_detail(g_ctx) == 0) {
+                            g_mute = g_mute + 1;
+                        }
+                    } else {
+                        if (rekha_hint_error(g_ctx) != REKHA_OK) { g_mute = g_mute + 1; }
+                    }
+                    h = (h ^ ops_digest(r)) * 1099511628211;
+                    ran = ran + 1;
+                    c = c + 1;
+                }
+                st = st + 1;
+            }
+        }
+        store64(out + op * 8, h);
+        op = op + 1;
+    }
+    return ran;
+}
+var g_mute = 0;
+
+# `op` over the operands (a, b), b on top, refuses as `detail`; with b alone when a is NONE. Two reference
+# points that are no points first, when `rp` is 1.
+var NONE = 0 - 999;
+fn bad_as(op, a, b, rp, detail): i64 {
+    ops_state(0);
+    if (rp == 1) {
+        rekha_hint_push(g_ctx, 99);
+        check(op_run(0x10), 1);                        # SRP0
+        rekha_hint_push(g_ctx, 99);
+        check(op_run(0x11), 1);                        # SRP1
+    }
+    if (a != NONE) { rekha_hint_push(g_ctx, a); }
+    if (b != NONE) { rekha_hint_push(g_ctx, b); }
+    check(op_run(op), 0);
+    return named(detail);
+}
+
+# One operand below the range and one past it, for everything that indexes, counts or selects.
+fn ops_names(): i64 {
+    g_sec = "D names";
+    var past = 100000;
+    bad_as(0x43, NONE, 0 - 1, 0, "RS index");          bad_as(0x43, NONE, past, 0, "RS index");
+    bad_as(0x42, 0 - 1, 5, 0, "WS index");             bad_as(0x42, past, 5, 0, "WS index");
+    bad_as(0x45, NONE, 0 - 1, 0, "RCVT index");        bad_as(0x45, NONE, past, 0, "RCVT index");
+    bad_as(0x44, 0 - 1, 5, 0, "WCVTP index");          bad_as(0x44, past, 5, 0, "WCVTP index");
+    bad_as(0x70, 0 - 1, 5, 0, "WCVTF index");          bad_as(0x70, past, 5, 0, "WCVTF index");
+    var op = 0x13;
+    while (op <= 0x16) {
+        bad_as(op, NONE, 0 - 1, 0, "SZP zone");        bad_as(op, NONE, 2, 0, "SZP zone");
+        op = op + 1;
+    }
+    bad_as(0x17, NONE, 0 - 1, 0, "SLOOP");
+    bad_as(0x5F, NONE, 0 - 1, 0, "SDS");               bad_as(0x5F, NONE, 7, 0, "SDS");
+    bad_as(0x8E, 0, 0, 0, "INSTCTRL");                 bad_as(0x8E, 0, 4, 0, "INSTCTRL");
+    bad_as(0x8E, 3, 1, 0, "INSTCTRL");                 # selector 1 takes 0 or 1
+    bad_as(0x25, 5, 0, 0, "CINDEX");                   bad_as(0x25, 5, 0 - 1, 0, "CINDEX");
+    bad_as(0x25, 5, 2, 0, "stack underflow");
+    bad_as(0x26, 5, 0, 0, "MINDEX");                   bad_as(0x26, 5, 0 - 1, 0, "MINDEX");
+    bad_as(0x26, 5, 2, 0, "stack underflow");
+    bad_as(0x34, NONE, 0 - 1, 0, "SHC contour");       bad_as(0x34, NONE, 2, 0, "SHC contour");
+    bad_as(0x36, NONE, 0 - 1, 0, "SHZ zone");          bad_as(0x36, NONE, 2, 0, "SHZ zone");
+    bad_as(0x3E, 1, 0 - 1, 0, "MIAP cvt");             bad_as(0x3E, 1, past, 0, "MIAP cvt");
+    bad_as(0xE0, 1, 0 - 2, 0, "MIRP cvt");             bad_as(0xE0, 1, past, 0, "MIRP cvt");
+    bad_as(0x5D, NONE, 0 - 1, 0, "DELTAP count");      bad_as(0x5D, 1, 1, 0, "stack underflow");
+    bad_as(0x73, NONE, 0 - 1, 0, "DELTAC count");      bad_as(0x73, 1, 1, 0, "stack underflow");
+    bad_as(0x2C, NONE, 0 - 1, 0, "FDEF number");       bad_as(0x2C, NONE, 0x10000, 0, "FDEF number");
+    bad_as(0x89, NONE, 0 - 1, 0, "IDEF opcode");       bad_as(0x89, NONE, 256, 0, "IDEF opcode");
+    bad_as(0x2C, NONE, 1, 0, "FDEF without ENDF");     bad_as(0x89, NONE, 0x91, 0, "IDEF without ENDF");
+    # the reference points
+    bad_as(0x33, NONE, 1, 1, "SHP point");             # (SHP[0] takes rp2, which is sound)
+    bad_as(0x3A, 1, 5, 1, "MSIRP point");
+    bad_as(0x3C, NONE, 1, 1, "ALIGNRP point");
+    bad_as(0xC0, NONE, 1, 1, "MDRP point");
+    bad_as(0xE0, 1, 1, 1, "MIRP point");
+    bad_as(0x39, NONE, 1, 1, "IP point");
+    # and a point operand, in each place an instruction takes one
+    bad_as(0x0F, NONE, NONE, 0, "stack underflow");
+    var k = 0;
+    while (k < 5) {                                    # ISECT: p a0 a1 b0 b1
+        ops_state(0);
+        var j = 0;
+        while (j < 5) {
+            var v = j;
+            if (j == k) { v = 99; }
+            rekha_hint_push(g_ctx, v);
+            j = j + 1;
+        }
+        check(op_run(0x0F), 0);
+        named("ISECT point");
+        k = k + 1;
+    }
+    bad_as(0x27, 99, 1, 0, "ALIGNPTS point");          bad_as(0x27, 1, 99, 0, "ALIGNPTS point");
+    bad_as(0x06, 99, 1, 0, "SPVTL point");             bad_as(0x06, 1, 99, 0, "SPVTL point");
+    bad_as(0x86, 99, 1, 0, "SDPVTL point");            bad_as(0x86, 1, 99, 0, "SDPVTL point");
+    bad_as(0x49, 99, 1, 0, "MD point");                bad_as(0x49, 1, 99, 0, "MD point");
+    bad_as(0x81, 99, 1, 0, "FLIPRGON point");          bad_as(0x81, 1, 99, 0, "FLIPRGON point");
+    return 0;
+}
+
+# A context over the seed, from the pool under sentinel `which`.
+fn ops_open(which, len): i64 {
+    sd_alloc_set(&hb_hook);
+    hb_sentinel(which);
+    var f = rekha_font_open(g_seed, len);
+    g_ctx = rekha_hint_ctx(f, 12);
+    return f;
+}
+
+# The program `s`, in hex, runs in state 0, or is refused as `detail` when that is not 0.
+fn prog(s, detail): i64 {
+    ops_state(0);
+    var n = 0;
+    while (load8(s + n * 2) != 0) {
+        var hi = load8(s + n * 2) - 48;
+        var lo = load8(s + n * 2 + 1) - 48;
+        if (hi > 9) { hi = hi - 7; }
+        if (lo > 9) { lo = lo - 7; }
+        store8(PB + n, hi * 16 + lo);
+        n = n + 1;
+    }
+    var ok = 0;
+    if (detail == 0) { ok = 1; }
+    check(rekha_hint_run(g_ctx, PB, 0, n), ok);
+    if (detail != 0) { return named(detail); }
+    return check(rekha_hint_error(g_ctx), REKHA_OK);
+}
+
+# The projection vector and the dual one
+fn vectors(px, py, dx, dy): i64 {
+    check(rekha_hint_gs(g_ctx, REKHA_GS_PVX), px);
+    check(rekha_hint_gs(g_ctx, REKHA_GS_PVY), py);
+    check(rekha_hint_gs(g_ctx, REKHA_GS_DVX), dx);
+    return check(rekha_hint_gs(g_ctx, REKHA_GS_DVY), dy);
+}
+
+fn ops_machine(len): i64 {
+    g_sec = "F machine";
+    ops_open(0, len);
+    # a second ELSE is passed over on the way to EIF
+    prog("B001581B1BB00759", 0);
+    check(rekha_hint_depth(g_ctx), 0);
+    # definitions: one inside another, one that fails when it is run, one that calls itself, one called for ever
+    prog("B0052C2C2D2D", "FDEF without ENDF");
+    prog("B0052C892D2D", "FDEF without ENDF");
+    prog("B0012CB0012B2DB0012B", "call depth");
+    prog("B0022C2DB97FFF00022A", 0);
+    prog("B0022C4F2DB97FFF00022A", "DEBUG");
+    prog("B0022CB97FFF00032A2DB0032C2DB97FFF00022A", "instruction budget");
+    # a face that may define three opcodes: one that fails when it is run, then one definition too many
+    var e = 12;
+    while (rekha_rd_u32(g_seed, e) != REKHA_TAG_MAXP) { e = e + 16; }
+    put_u16(g_seed, rekha_rd_u32(g_seed, e + 8) + 22, 3);
+    ops_open(0, len);
+    prog("B09389212D93", "stack underflow");
+    ops_open(0, len);
+    var most = 3;
+    var k = 0;
+    while (k <= most) {
+        ops_state(0);
+        store8(PB, 0xB0); store8(PB + 1, 0x93 + k); store8(PB + 2, 0x89); store8(PB + 3, 0x2D);
+        var ok = 1;
+        if (k == most) { ok = 0; }
+        check(rekha_hint_run(g_ctx, PB, 0, 4), ok);
+        if (ok == 0) { named("IDEF over maxInstructionDefs"); }
+        k = k + 1;
+    }
+    ops_open(0, len);
+    # SCANCTRL at 12 ppem: on at or below a threshold, off above one, and otherwise as it was
+    prog("B8010C85", 0);
+    check(rekha_hint_gs(g_ctx, REKHA_GS_SCANCTRL), 1);
+    prog("B8010B85", 0);
+    check(rekha_hint_gs(g_ctx, REKHA_GS_SCANCTRL), 0);
+    prog("B801FF85B8080C85", 0);
+    check(rekha_hint_gs(g_ctx, REKHA_GS_SCANCTRL), 1);
+    prog("B801FF85B8080B85", 0);
+    check(rekha_hint_gs(g_ctx, REKHA_GS_SCANCTRL), 0);
+    # DELTAC1 at 12 ppem, 3 past the base: the pair's control value
+    prog("BA0038FFFF000173", "DELTAC index");
+    prog("BA00387FFF000173", "DELTAC index");
+    prog("BA00380001000173", 0);
+    # the vector instructions over a vertical pair, twilight points 0 and 1 moved 64 apart: along it, turned
+    prog("B0001600B1014048B1010006", 0);
+    vectors(0, 0x4000, 0, 0x4000);
+    prog("B0001600B1014048B1010007", 0);
+    vectors(0 - 0x4000, 0, 0 - 0x4000, 0);
+    prog("B0001600B1014048B1010086", 0);
+    vectors(0, 0x4000, 0, 0x4000);
+    prog("B0001600B1014048B1010087", 0);
+    vectors(0 - 0x4000, 0, 0 - 0x4000, 0);
+    # SHC and SHZ by a reference point that is none; IP with only its first
+    bad_as(0x35, NONE, 0, 1, "SHC point");
+    bad_as(0x37, NONE, 1, 1, "SHZ point");
+    prog("B0FF12B00139", 0);
+    prog("B8FFFF12B00139", 0);
+    # no program, no context
+    check(rekha_hint_run(g_ctx, 0, 0, 1), 0);
+    check(rekha_hint_error(g_ctx), REKHA_ERR_OTHER);
+    check(rekha_hint_run(g_ctx, PB, 0, 0 - 1), 0);
+    check(rekha_hint_error(g_ctx), REKHA_ERR_OTHER);
+    check(rekha_hint_run(g_ctx, PB, 0, 0), 1);
+    check(rekha_hint_run(0, PB, 0, 1), 0);
+    check(rekha_hint_run_fpgm(0), 0);
+    check(rekha_hint_load_simple(0, 1), 0);
+    check(rekha_hint_depth(0), 0);
+    check(rekha_hint_at(0, 0), 0);
+    check(rekha_hint_push(0, 1), 0);
+    check(rekha_hint_pop(0), 0);
+    ops_state(0);
+    check(rekha_hint_pop(g_ctx), 0);
+    rekha_hint_push(g_ctx, 9);
+    check(rekha_hint_at(g_ctx, 0), 9);
+    check(rekha_hint_at(g_ctx, 1), 0);
+    check(rekha_hint_at(g_ctx, 0 - 1), 0);
+    # the zone without a program: a simple glyph, an empty one (its four phantoms), a composite, none
+    check(rekha_hint_load_simple(g_ctx, 1), 1);
+    check(rekha_hint_zone_points(g_ctx, 1), 12);
+    check(rekha_hint_load_simple(g_ctx, 0), 1);
+    check(rekha_hint_zone_points(g_ctx, 1), 4);
+    check(rekha_hint_load_simple(g_ctx, 3), 0);
+    check(rekha_hint_error(g_ctx), REKHA_ERR_OTHER);
+    check(rekha_hint_load_simple(g_ctx, 99), 0);
+    check(rekha_hint_error(g_ctx), REKHA_ERR_OTHER);
+    return 0;
+}
+
+# Run the `n` bytes at `prog` cut to every shorter length, the rest replaced by two patterns; as a program
+# handed in (range 3) or a font program (1). A cut refuses, the same way over both, unless what is left is
+# whole: one push, or an IF whose taken branch is there to its end (at `whole` and `whole` + 2), EIF or not.
+fn ops_cut(prog, n, whole): i64 {
+    var range = 1;
+    while (range <= 3) {
+        ops_state(0);
+        memcpy(PB, prog, n);
+        check(rekha_hint_run_range(g_ctx, PB, 0, n, range), 1);
+        var k = 1;
+        while (k < n) {
+            var r: i64[2];
+            var w = 0;
+            while (w < 2) {
+                ops_state(0);
+                memset(PB, 0xA5 - w * 0x4B, 64);
+                memcpy(PB, prog, k);
+                store64(&r + w * 8, ops_digest(rekha_hint_run_range(g_ctx, PB, 0, k, range)));
+                var good = 0;
+                if (k == 2 || k == whole || k == whole + 2) { good = 1; }
+                check(rekha_hint_error(g_ctx) == REKHA_OK, good);
+                w = w + 1;
+            }
+            check(load64(&r), load64(&r + 8));
+            k = k + 1;
+        }
+        range = range + 2;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    g_prog = "hint_ops_test";
+    g_pool = alloc(HB_POOL_CAP);
+    HB_BLOCK_GAP = 64;
+    g_sb = alloc(65536);
+    g_hot = alloc(4096 * 8);
+    g_hotf = alloc(4096 * 8);
+    g_tt = alloc(32 * 24);
+    g_px = alloc(64 * 8);
+    g_py = alloc(64 * 8);
+    g_pon = alloc(64 * 8);
+    g_pe = alloc(16 * 8);
+    g_fl = alloc(64);
+    g_ins = alloc(64);
+    g_seed = alloc(65536);
+    PB = alloc(512);
+    var len = seed_tt(g_seed);
+    check(strlen(OPS_POP), 256);
+    check(strlen(OPS_PUSH), 256);
+
+    var f = ops_open(0, len);
+    check(g_ctx != 0, 1);
+    ops_depth();
+    check(g_accepted > 120, 1);                        # most opcodes take 1s: the depth check is real
+    ops_full();
+
+    # GETVARIATION and GETDATA push only on a face with an axis off its default
+    g_sec = "B live axis";
+    check(rekha_var_set_axis(f, 0, 900 * 65536), 1);
+    g_ctx = rekha_hint_ctx(f, 12);
+    var cap = load64(g_ctx + HC_STKCAP);
+    var op = 0x91;
+    while (op <= 0x92) {
+        var room = 0;
+        while (room < 2) {
+            ops_state(0);
+            while (rekha_hint_depth(g_ctx) < cap - room) { rekha_hint_push(g_ctx, 5); }
+            check(op_run(op), room);
+            if (room == 1) { check(rekha_hint_depth(g_ctx), cap); } else { named("stack overflow"); }
+            room = room + 1;
+        }
+        check(rekha_hint_at(g_ctx, cap - 1), 0x4000 * (0x92 - op) + 17 * (op - 0x91));
+        op = op + 1;
+    }
+
+    g_sec = "C operands";
+    g_vals = alloc(64);
+    store64(g_vals, 1);
+    store64(g_vals + 8, 0 - 1);
+    store64(g_vals + 16, 0);
+    store64(g_vals + 24, 7);
+    store64(g_vals + 32, 12);                          # past the points, in the phantoms' last
+    store64(g_vals + 40, 300);
+    store64(g_vals + 48, 0x7FFFFFFF);
+    store64(g_vals + 56, 0 - 0x80000000);
+    var a = alloc(256 * 8);
+    var b = alloc(256 * 8);
+    ops_open(0, len);
+    var ran = ops_operands(a);
+    ops_open(1, len);
+    check(ops_operands(b), ran);
+    op = 0;
+    while (op < 256) {
+        if (load64(a + op * 8) != load64(b + op * 8)) {
+            hb_puts(2, "hint_ops_test: opcode ");
+            fmt_int_fd(2, op);
+            hb_puts(2, " answers from memory nothing set\n");
+        }
+        check(load64(a + op * 8), load64(b + op * 8));
+        op = op + 1;
+    }
+    check(g_mute, 0);
+    check(g_pool_over, 0);
+
+    ops_open(0, len);
+    ops_names();
+
+    g_sec = "E cut";
+    var p = alloc(64);
+    # 0 IF, a branch with every kind of push in it, ELSE, one push, EIF
+    var src = "B00058400301020341010005B2010203B9000100021BB00759";
+    var n = 0;
+    while (load8(src + n * 2) != 0) {
+        var k = 0;
+        var v = 0;
+        while (k < 2) {
+            var ch = load8(src + n * 2 + k);
+            if (ch >= 65) { ch = ch - 7; }
+            v = v * 16 + ch - 48;
+            k = k + 1;
+        }
+        store8(p + n, v);
+        n = n + 1;
+    }
+    ops_cut(p, n, n - 3);
+    # the same between 5 FDEF and ENDF
+    store8(p, 0xB0); store8(p + 1, 5); store8(p + 2, 0x2C);
+    store8(p + n, 0x2D);
+    n = n + 1;
+    # (the IF's own three bytes went to the FDEF, so its ELSE and EIF are only scanned over)
+    ops_cut(p, n, 0);
+
+    ops_machine(len);
+    check(g_pool_over, 0);
+
+    hb_puts(1, "hint_ops_test: ");
+    fmt_int_fd(1, ran);
+    hb_puts(1, " programs over each pattern; at depth, ");
+    fmt_int_fd(1, g_accepted);
+    hb_puts(1, " opcodes accepted and ");
+    fmt_int_fd(1, g_refused);
+    hb_puts(1, " refused 1s\n");
+    hb_puts(1, "hint_ops_test: ");
+    fmt_int_fd(1, g_n);
+    hb_puts(1, " checks\n");
+    if (g_fails == 0) {
+        hb_puts(1, "hint_ops_test: PASS (depth, full stack, operands, names, cut programs, machine)\n");
+    }
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

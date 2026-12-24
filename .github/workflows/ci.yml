@@ -395,6 +395,14 @@ jobs:
         timeout-minutes: 5
         run: cyrius coverage --programs 'programs/*_test.cyr' --exec='programs/*_test.cyr'
 
+      - name: Branch coverage (visibility only, never gates)
+        # Every function has been entered since 1.1.2, so the step above can no longer say what is
+        # untested. This one marks each branch, in private copies of the tree, and prints how many the
+        # suites took, per file, then those none did: 89.4% at 1.2.3, 97.5% at 1.2.4.
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python3 scripts/branch_cov.py --jobs 4 --list
+
       - name: Bench (hot path — visibility only, never gates)
         # Shared runners are noisy: numbers are printed, never thresholded. Allocation cost is
         # gated exactly by alloc_test. Skips cleanly if programs/bench_hotpath.cyr is absent.

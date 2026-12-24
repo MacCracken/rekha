@@ -21,7 +21,7 @@ has its own slot on the context — `rekha_hint_error` / `rekha_hint_error_detai
 | `REKHA_ERR_TRUNCATED` | 3 | the bytes end before a table, a record or a field completes |
 | `REKHA_ERR_NO_TABLE` | 4 | a table the call needs is absent (`head`, `cmap`, `glyf`, `loca`, `hhea`, `hmtx`, …) |
 | `REKHA_ERR_BAD_GLYF` | 5 | a malformed glyph record: contour or point counts, `loca` order, a lying span |
-| `REKHA_ERR_UNSUPPORTED` | 6 | a valid font whose container or feature rekha does not read — the open family, and a CFF `seac` through a predefined Expert charset ("seac charset", 1.1.2); never a hinting refusal since 0.8.2 |
+| `REKHA_ERR_UNSUPPORTED` | 6 | a valid font whose container or feature rekha does not read — the open family; never a hinting refusal since 0.8.2, nor a glyph's since 1.2.4 (1.1.2 – 1.2.3 answered it, "seac charset", for a CFF `seac` through a predefined Expert charset) |
 | `REKHA_ERR_BAD_HINT` | 7 | bytecode that contradicts itself, or a machine invariant broken (stack, an undefined function, `IF` without `EIF`, a cap) |
 | `REKHA_ERR_OTHER` | 99 | a bad argument: a negative gid, a codepoint or variation selector outside 0..U+10FFFF (an unmapped one is .notdef with `REKHA_OK`), a context with no glyph |
 

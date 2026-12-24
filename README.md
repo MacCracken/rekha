@@ -1,6 +1,6 @@
 # rekha
 
-Version: 1.2.3
+Version: 1.2.4
 
 **rekha** (रेखा — Sanskrit/Hindi: *line / outline / contour / stroke*) is
 a pure-Cyrius vector/outline font subsystem for AGNOS. It parses
@@ -224,7 +224,8 @@ decoded points and 2,099,200 `gvar` point-passes per `rekha_load_glyph`, nesting
 component cycles — yield an EMPTY glyph, never a partial one. `programs/hostile_test.cyr` is the standing corpus: a crafted font per audit
 class, a seeded mutation sweep, and an A/B sentinel differential across the allocation seam;
 `programs/mutate_test.cyr` carries that sweep to CFF, CFF2, the variation tables, GPOS and both web
-containers (1.1.2).
+containers (1.1.2), and `programs/cut_test.cyr` cuts every table at every length and refuses every
+allocation (1.2.4).
 
 ⚠ The font buffer is **borrowed** and its metadata snapshotted at open — do not mutate it
 afterwards, and open fonts OUTSIDE a scoped per-frame `sd_alloc` hook.
@@ -266,7 +267,8 @@ call lands in a minor, a fix measured against the font or FreeType in a patch):
 | ~~**1.2.1 — the reference comparisons in CI**~~ | **Shipped.** FreeType 2.14.3, fontTools and 27 fonts, each pinned by hash; 16 checks held to exact totals, weekly and on every change that can move one. No change to the library's code. They found two answers no reference gives, fixed in 1.2.2. |
 | ~~**1.2.2 — two answers no reference gives**~~ | **Shipped.** A `glyf` outline sits where its `hmtx` side bearing puts it, as FreeType, HarfBuzz and fontTools draw it: ⚠ **a glyph whose bearing is not its `xMin` moves**, by one font unit in 1,421,745 of 34,365,623 host outlines and in none of the embedded face's. And a `kern` table past 64 KB is read whole. No surface change. |
 | ~~**1.2.3 — `cmap` formats 2, 8 and 10**~~ | **Shipped.** Read in a font that has no other map, which drew `.notdef` for everything before; no font that had one changes. Compared with FreeType over 180 sound and 6,000 broken tables: 0 mismatched. No installed font of 2,174 carries one. No surface change. |
-| ▶ **1.2.x — the formats still refused or skipped** | The Expert charsets and CFF2 FDSelect 4, `kern` format 2. |
+| ~~**1.2.4 — the last CFF refusals, and what no suite ran**~~ | **Shipped.** An accented glyph (`seac`) through a predefined Expert charset, and a CFF2 font whose FDSelect is format 4: both refused before, both read now, 0 mismatched against FreeType and fontTools. No installed font of 2,174 carries either. The suites take 97.5% of the library's branches, from 89.4%. No surface change. |
+| ▶ **1.2.x — the formats still refused or skipped** | `kern` format 2. |
 | **1.3.x — metrics for composites and variable fonts** | Resolvers beside the O(1) readers — `USE_MY_METRICS`, `gvar` phantom advances, the HVAR rsb map, GPOS kerning that follows the axes (1.3.0); `avar` 2.0's variation store (1.3.1). |
 | **1.4.x — the web containers, completed** | `_why` twins for the container opens, the metadata and private blocks, one inflate per WOFF2 collection (1.4.0); the 1.2 – 1.4 closeout P(-1) (1.4.1). |
 | **1.5.x – 1.9.x — opens on request** | Each waits for a consumer or a decision and keeps its number: opt-in FreeType fallbacks, settable `GETINFO` and an `hdmx` advance (1.5.x), the default face as an `[embed]` profile (1.6), `COLR` v0 + `CPAL` (1.7), consumer-shaped readers (1.8), CFF hinting and `COLR` v1 (1.9). |

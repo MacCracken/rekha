@@ -1,0 +1,885 @@
+# programs/cut_test.cyr — RUN test: every table cut short, every allocation refused, every null handle (1.2.4).
+#
+# scripts/branch_cov.py showed what the suites never took: 622 of 5,861 branches at 1.2.3, most of them a
+# bounds check that no font had failed. One sweep asks an open font everything rekha answers about it, and
+# three things are done to the font under it:
+#
+#   A nulls    every accessor with no handle answers what docs/api says it does.
+#   B cuts     each table of five built fonts, its directory entry declaring every shorter length. ⭐ Asked
+#              three times: over the table's own bytes, still there past the cut, then over two patterns. A
+#              reader that looks one byte past the length it was given answers differently in one of them.
+#   C fields   each table moved to the font's end, right before the guard, and each 16-bit field of it set to 0,
+#              0x7FFF, 0xFFFF and one more than it was: a count or an offset that lies reads into the guard.
+#   D refusals the K-th allocation refused, and then every one from the K-th on, for each K a sweep makes,
+#              in a plain font and both web containers. Nothing may depend on what a refused block held, and
+#              ⭐ the handle must answer everything again once there is memory.
+#
+# The seeds are programs/seed_fonts.cyr's (mutate_test's) and one of this file's own, with the tables those
+# lack: STAT, gasp, vhea, vmtx, VORG, VVAR, two axes, 32-bit deltas, an lsb map, class kerning behind an
+# extension lookup, and names in two encodings.
+#
+# Exit code = failed checks (capped at 255).
+
+include "programs/prelude.cyr"
+include "lib/sync.cyr"
+include "lib/sankoch.cyr"
+include "src/woff.cyr"
+include "src/woff2.cyr"
+include "fonts/face_data.cyr"
+include "programs/hb_harness.cyr"
+include "programs/seed_fonts.cyr"
+
+var g_seed = 0;                        # the seed's bytes, kept pristine
+var g_nb = 0;                          # a name-decode buffer, global so it is not in the pool
+
+# ================================================================
+# What is asked: function pointers by shape, and what each answers with no handle.
+# ================================================================
+var F1 = 0;                            # (font)
+var F2 = 1;                            # (font, index)
+var F3 = 2;                            # (font, index, index)
+var C1 = 3;                            # (hinting context)
+var C2 = 4;                            # (hinting context, index)
+var ASK_CAP = 160;
+var g_ask = 0;                         # i64[ASK_CAP][3]: shape, function, null answer
+var g_nask = 0;
+
+fn ask(shape, fp, none): i64 {
+    var e = g_ask + g_nask * 24;
+    store64(e, shape);
+    store64(e + 8, fp);
+    store64(e + 16, none);
+    g_nask = g_nask + 1;
+    return 0;
+}
+
+fn ask_all(): i64 {
+    ask(0, &rekha_gpos_kern_present, 0);
+    ask(0, &rekha_cvt_count, 0);
+    ask(0, &rekha_fpgm_length, 0);
+    ask(0, &rekha_gasp_present, 0);
+    ask(0, &rekha_hint_present, 0);
+    ask(0, &rekha_max_function_defs, 0);
+    ask(0, &rekha_max_instruction_defs, 0);
+    ask(0, &rekha_max_instruction_size, 0);
+    ask(0, &rekha_max_stack_elements, 0);
+    ask(0, &rekha_max_storage, 0);
+    ask(0, &rekha_max_twilight_points, 0);
+    ask(0, &rekha_max_zone_contours, 0);
+    ask(0, &rekha_max_zone_points, 0);
+    ask(0, &rekha_prep_length, 0);
+    ask(0, &rekha_kern_present, 0);
+    ask(0, &rekha_kern_source, 0);
+    ask(0, &rekha_name_count, 0);
+    ask(0, &rekha_cap_height, 0);
+    ask(0, &rekha_fs_selection, 0 - 1);
+    ask(0, &rekha_fs_type, 0 - 1);
+    ask(0, &rekha_os2_version, 0 - 1);
+    ask(0, &rekha_strikeout_position, 0);
+    ask(0, &rekha_strikeout_size, 0);
+    ask(0, &rekha_subscript_x_offset, 0);
+    ask(0, &rekha_subscript_x_size, 0);
+    ask(0, &rekha_subscript_y_offset, 0);
+    ask(0, &rekha_subscript_y_size, 0);
+    ask(0, &rekha_superscript_x_offset, 0);
+    ask(0, &rekha_superscript_x_size, 0);
+    ask(0, &rekha_superscript_y_offset, 0);
+    ask(0, &rekha_superscript_y_size, 0);
+    ask(0, &rekha_typo_ascender, 0);
+    ask(0, &rekha_typo_descender, 0);
+    ask(0, &rekha_typo_line_gap, 0);
+    ask(0, &rekha_use_typo_metrics, 0);
+    ask(0, &rekha_weight_class, 0);
+    ask(0, &rekha_width_class, 0);
+    ask(0, &rekha_win_ascent, 0);
+    ask(0, &rekha_win_descent, 0);
+    ask(0, &rekha_x_height, 0);
+    ask(0, &rekha_is_fixed_pitch, 0 - 1);
+    ask(0, &rekha_italic_angle, 0);
+    ask(0, &rekha_post_version, 0 - 1);
+    ask(0, &rekha_underline_position, 0);
+    ask(0, &rekha_underline_thickness, 0);
+    ask(0, &rekha_ascender, 0);
+    ask(0, &rekha_caret_offset, 0);
+    ask(0, &rekha_caret_slope_rise, 0);
+    ask(0, &rekha_caret_slope_run, 0);
+    ask(0, &rekha_descender, 0);
+    ask(0, &rekha_font_error, 0);
+    ask(0, &rekha_glyph_count, 0);
+    ask(0, &rekha_line_gap, 0);
+    ask(0, &rekha_num_h_metrics, 0);
+    ask(0, &rekha_units_per_em, 0);
+    ask(0, &rekha_stat_axis_count, 0);
+    ask(0, &rekha_stat_fallback_name_id, 0);
+    ask(0, &rekha_stat_present, 0);
+    ask(0, &rekha_stat_value_count, 0);
+    ask(0, &rekha_var_axis_count, 0);
+    ask(0, &rekha_var_instance_count, 0);
+    ask(0, &rekha_num_v_metrics, 0);
+    ask(0, &rekha_vert_ascender, 0);
+    ask(0, &rekha_vert_caret_offset, 0);
+    ask(0, &rekha_vert_caret_slope_rise, 0);
+    ask(0, &rekha_vert_caret_slope_run, 0);
+    ask(0, &rekha_vert_descender, 0);
+    ask(0, &rekha_vert_line_gap, 0);
+    ask(0, &rekha_vhea_present, 0);
+    ask(0, &rekha_vorg_present, 0);
+    ask(1, &rekha_char_advance, 0);
+    ask(1, &rekha_char_to_glyph, 0);
+    ask(1, &rekha_cvt_value, 0);
+    ask(1, &rekha_gasp_behavior, 0 - 1);
+    ask(1, &rekha_should_gridfit, 1);
+    ask(1, &rekha_hvar_advance_delta, 0);
+    ask(1, &rekha_hvar_lsb_delta, 0);
+    ask(1, &rekha_mvar_delta, 0);
+    ask(1, &rekha_name_encoding_at, 0 - 1);
+    ask(1, &rekha_name_id_at, 0 - 1);
+    ask(1, &rekha_name_language_at, 0 - 1);
+    ask(1, &rekha_name_platform_at, 0 - 1);
+    ask(1, &rekha_advance_width, 0);
+    ask(1, &rekha_left_side_bearing, 0);
+    ask(1, &rekha_stat_axis_name_id, 0);
+    ask(1, &rekha_stat_axis_ordering, 0);
+    ask(1, &rekha_stat_axis_tag, 0);
+    ask(1, &rekha_stat_value_flags, 0);
+    ask(1, &rekha_stat_value_format, 0);
+    ask(1, &rekha_stat_value_linked, 0);
+    ask(1, &rekha_stat_value_max, 0);
+    ask(1, &rekha_stat_value_min, 0);
+    ask(1, &rekha_stat_value_name_id, 0);
+    ask(1, &rekha_stat_value_pairs, 0);
+    ask(1, &rekha_var_axis_default, 0);
+    ask(1, &rekha_var_axis_max, 0);
+    ask(1, &rekha_var_axis_min, 0);
+    ask(1, &rekha_var_axis_name_id, 0);
+    ask(1, &rekha_var_axis_tag, 0);
+    ask(1, &rekha_var_coord, 0);
+    ask(1, &rekha_var_instance_flags, 0);
+    ask(1, &rekha_var_instance_name_id, 0);
+    ask(1, &rekha_var_instance_ps_name_id, 0);
+    ask(1, &rekha_advance_height, 0);
+    ask(1, &rekha_top_side_bearing, 0);
+    ask(1, &rekha_vert_origin_y, 0);
+    ask(2, &rekha_char_advance_fx, 0);
+    ask(2, &rekha_char_advance_px, 0);
+    ask(2, &rekha_char_variant_to_glyph, 0);
+    ask(2, &rekha_gpos_kern_pair, 0);
+    ask(2, &rekha_char_kern, 0);
+    ask(2, &rekha_kern_pair, 0);
+    ask(2, &rekha_kern_table_pair, 0);
+    ask(2, &rekha_glyph_advance_fx, 0);
+    ask(2, &rekha_glyph_advance_px, 0);
+    ask(2, &rekha_stat_value_axis, 0 - 1);
+    ask(2, &rekha_stat_value_value, 0);
+    ask(2, &rekha_var_instance_coord, 0);
+    ask(2, &rekha_glyph_advance_height_fx, 0);
+    ask(2, &rekha_glyph_advance_height_px, 0);
+    ask(3, &rekha_hint_advance_px, 0);
+    ask(3, &rekha_hint_bytes, 0);
+    ask(3, &rekha_hint_error, 0);
+    ask(3, &rekha_hint_func_count, 0);
+    ask(3, &rekha_hint_gid, 0 - 1);
+    ask(3, &rekha_hint_ppem, 0);
+    ask(3, &rekha_hint_scale, 0);
+    ask(4, &rekha_hint_cvt_px, 0);
+    ask(4, &rekha_hint_func_defined, 0);
+    ask(4, &rekha_hint_gs, 0);
+    ask(4, &rekha_hint_round, 1);
+    ask(4, &rekha_hint_storage, 0);
+    ask(4, &rekha_hint_zone_contours, 0);
+    ask(4, &rekha_hint_zone_points, 0);
+    return 0;
+}
+
+# One question of shape `shape`.
+fn put_ask(shape, fp, h, i, j): i64 {
+    if (shape == F1 || shape == C1) { return fncall1(fp, h); }
+    if (shape == F3) { return fncall3(fp, h, i, j); }
+    return fncall2(fp, h, i);
+}
+
+fn ct_nulls(): i64 {
+    g_sec = "A nulls";
+    var k = 0;
+    while (k < g_nask) {
+        var e = g_ask + k * 24;
+        var i = 0 - 1;
+        while (i < 3) {
+            var got = put_ask(load64(e), load64(e + 8), 0, i, 12);
+            var want = load64(e + 16);
+            if (load64(e + 8) == &rekha_hint_round) { want = i; }      # the distance itself
+            if (got != want) {
+                hb_puts(2, "cut_test: null answer of question ");
+                fmt_int_fd(2, k);
+                hb_puts(2, "\n");
+            }
+            check(got, want);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    var cell: i64[1];
+    store64(&cell, 77);
+    check(rekha_find_table(0, MT_TAG_HEAD), 0);
+    check(rekha_find_table_len(0, MT_TAG_HEAD, &cell), 0);
+    check(load64(&cell), 0);
+    check(rekha_font_error_detail(0), 0);
+    check(rekha_font_error_clear(0), 0);
+    check(rekha_hint_ctx(0, 12), 0);
+    check(rekha_hint_error_detail(0), 0);
+    check(rekha_hint_error_clear(0), 0);
+    check(rekha_hint_outline(0), 0);
+    check(rekha_hint_run_prep(0), 0);
+    check(rekha_hint_glyph(0, 1), 0);
+    check(rekha_hint_point(0, 1, 0, 0), 0);
+    check(rekha_kern_pair_px(0, 1, 2, 16), 0);
+    check(rekha_name_utf8(0, 1, g_nb, 64), 0);
+    check(rekha_name_at_utf8(0, 0, g_nb, 64), 0);
+    check(rekha_var_set_axis(0, 0, 65536), 0);
+    check(rekha_var_set_instance(0, 0), 0);
+    check(rekha_var_reset(0), 0);
+    # the four that answer an outline or a path answer an empty one
+    check(rekha_outline_n_points(rekha_load_glyph(0, 1)), 0);
+    check(rekha_outline_n_contours(rekha_load_glyph(0, 1)), 0);
+    check(sd_path_verb_count(rekha_char_to_sdpath(0, 65, 65536, 0, 0)), 0);
+    check(sd_path_verb_count(rekha_glyph_to_sdpath(0, 1, 65536, 0, 0)), 0);
+    check(sd_path_verb_count(rekha_outline_to_sdpath(0, 65536, 0, 0)), 0);
+    return 0;
+}
+
+# ================================================================
+# The sweep, folded into g_h: every question at every index from -1 to just past what the seeds have,
+# every glyph's outline, path and hinted outline, the names' text; then the glyphs again at the axes' ends.
+# ================================================================
+var CT_IDX = 10;
+
+fn ct_glyphs(f, hc): i64 {
+    var g = 0 - 1;
+    while (g < 9) {
+        hb_outline(rekha_load_glyph(f, g));
+        hb_fold(rekha_font_error(f));
+        hb_fold(rekha_advance_width(f, g));
+        hb_fold(rekha_left_side_bearing(f, g));
+        hb_fold(rekha_advance_height(f, g));
+        hb_fold(rekha_top_side_bearing(f, g));
+        hb_fold(rekha_vert_origin_y(f, g));
+        hb_fold(rekha_hvar_lsb_delta(f, g));
+        hb_hint(hc, g);
+        g = g + 1;
+    }
+    hb_path(rekha_char_to_sdpath(f, 66, HB_SCALE, 0, HB_OY));
+    hb_path(rekha_char_to_sdpath(f, 67, HB_SCALE, 0, HB_OY));
+    return 0;
+}
+
+fn ct_sweep(f, hc): i64 {
+    g_h = 0xcbf29ce484222325;
+    hb_fold(f != 0);
+    hb_fold(hc != 0);
+    if (f == 0) { return g_h; }
+    rekha_var_reset(f);
+    var k = 0;
+    while (k < g_nask) {
+        var e = g_ask + k * 24;
+        var shape = load64(e);
+        var fp = load64(e + 8);
+        var h = f;
+        if (shape >= C1) { h = hc; }
+        if (shape == F1 || shape == C1) { hb_fold(fncall1(fp, h)); }
+        if (shape == F2 || shape == C2) {
+            var i = 0 - 1;
+            while (i < CT_IDX) {
+                hb_fold(fncall2(fp, h, i));
+                i = i + 1;
+            }
+            hb_fold(fncall2(fp, h, 66));               # 'B', and a ppem
+            hb_fold(fncall2(fp, h, 0x78686774));       # 'xhgt'
+        }
+        if (shape == F3) {
+            var a = 0 - 1;
+            while (a < 5) {
+                var b = 0 - 1;
+                while (b < 5) {
+                    hb_fold(fncall3(fp, h, a, b));
+                    b = b + 1;
+                }
+                a = a + 1;
+            }
+            hb_fold(fncall3(fp, h, 67, 68));           # characters
+            hb_fold(fncall3(fp, h, 66, 0xFE0E));
+            hb_fold(fncall3(fp, h, 67, 0xE0100));
+        }
+        k = k + 1;
+    }
+    var r = 0;
+    while (r < 6) {
+        var nb = rekha_name_at_utf8(f, r, g_nb, 64);
+        hb_fold(nb);
+        var c = 0;
+        while (c < nb && c < 64) {
+            hb_fold(load8(g_nb + c));
+            c = c + 1;
+        }
+        hb_fold(rekha_name_utf8(f, r, g_nb, 64));
+        r = r + 1;
+    }
+    ct_glyphs(f, hc);
+    var na = rekha_var_axis_count(f);
+    if (na > 0) {
+        r = 0;
+        while (r < na) {
+            hb_fold(rekha_var_set_axis(f, r, rekha_var_axis_max(f, r)));
+            r = r + 1;
+        }
+        hb_fold(rekha_mvar_delta(f, 0x78686774));
+        ct_glyphs(f, rekha_hint_ctx(f, 12));
+        hb_fold(rekha_var_set_instance(f, 0));
+        hb_fold(rekha_mvar_delta(f, 0x7374726F));
+        ct_glyphs(f, rekha_hint_ctx(f, 12));
+        rekha_var_reset(f);
+        rekha_hint_ctx(f, 12);
+    }
+    return g_h;
+}
+
+# ================================================================
+# B) cuts
+# ================================================================
+# The digest of the seed with the table at directory entry `e` declared `k` bytes long.
+fn ct_cut(len, e, k, which, own): i64 {
+    var buf = g_fbuf + HB_GUARD;
+    memcpy(buf, g_seed, len);
+    put_u32(buf, e + 12, k);
+    hb_sentinel(which);
+    hb_guards(len);
+    var b = 0xA5;
+    if (which != 0) { b = 0x5A; }
+    if (own == 0) { memset(buf + rekha_rd_u32(buf, e + 8) + k, b, rekha_rd_u32(g_seed, e + 12) - k); }
+    var f = rekha_font_open(buf, len);
+    return ct_sweep(f, rekha_hint_ctx(f, 12));
+}
+
+fn ct_cuts(name, len): i64 {
+    g_sec = name;
+    hb_stats_reset();
+    var n = rekha_rd_u16(g_seed, 4);
+    var bad = 0;
+    var cuts = 0;
+    var moved = 0;                                     # cuts that changed an answer at all
+    var whole = ct_cut(len, 12, rekha_rd_u32(g_seed, 24), 0, 1);
+    var t = 0;
+    while (t < n) {
+        var e = 12 + t * 16;
+        var tl = rekha_rd_u32(g_seed, e + 12);
+        var k = 0;
+        while (k < tl) {
+            # a table of over 600 bytes: its first 300, its last 32, and one length in eleven between
+            if (tl <= 600 || k < 300 || k + 32 >= tl || k % 11 == 0) {
+                var h = ct_cut(len, e, k, 0, 1);
+                var ha = ct_cut(len, e, k, 0, 0);
+                var hb = ct_cut(len, e, k, 1, 0);
+                cuts = cuts + 1;
+                if (h != whole) { moved = moved + 1; }
+                if (h != ha || h != hb) {
+                    bad = bad + 1;
+                    if (bad <= 8) {
+                        hb_puts(2, "cut_test: [");
+                        hb_puts(2, name);
+                        hb_puts(2, "] ");
+                        syscall(1, 2, g_seed + e, 4);
+                        hb_puts(2, " cut to ");
+                        fmt_int_fd(2, k);
+                        hb_puts(2, " bytes: an answer depends on a byte past the cut\n");
+                    }
+                }
+            }
+            k = k + 1;
+        }
+        t = t + 1;
+    }
+    check(bad, 0);
+    check(g_st_viol, 0);
+    check(moved * 2 > cuts, 1);                        # most cuts show: the sweep is looking
+    hb_puts(1, "cut_test: ");
+    hb_puts(1, name);
+    hb_puts(1, " cuts ");
+    fmt_int_fd(1, cuts);
+    hb_puts(1, " changed an answer ");
+    fmt_int_fd(1, moved);
+    hb_puts(1, " read past the cut ");
+    fmt_int_fd(1, bad);
+    hb_puts(1, "\n");
+    return 0;
+}
+
+# ================================================================
+# C) fields
+# ================================================================
+# The digest of the seed with the table at entry `e` moved to the end of the font, right before the guard, and
+# the two bytes at `p` in it holding `v`; `v` -1 leaves them.
+fn ct_field(len, e, p, v, which): i64 {
+    var buf = g_fbuf + HB_GUARD;
+    var tl = rekha_rd_u32(g_seed, e + 12);
+    var at = (len + 3) & (0 - 4);
+    memcpy(buf, g_seed, len);
+    memcpy(buf + at, g_seed + rekha_rd_u32(g_seed, e + 8), tl);
+    put_u32(buf, e + 8, at);
+    if (v >= 0) { put_u16(buf, at + p, v); }
+    hb_sentinel(which);
+    hb_guards(at + tl);
+    var f = rekha_font_open(buf, at + tl);
+    return ct_sweep(f, rekha_hint_ctx(f, 12));
+}
+
+fn ct_fields(name, len): i64 {
+    g_sec = name;
+    var n = rekha_rd_u16(g_seed, 4);
+    var bad = 0;
+    var fields = 0;
+    var moved = 0;
+    var whole = ct_field(len, 12, 0, 0 - 1, 0);
+    var t = 0;
+    while (t < n) {
+        var e = 12 + t * 16;
+        var tl = rekha_rd_u32(g_seed, e + 12);
+        check(ct_field(len, e, 0, 0 - 1, 1), whole);   # where a table is says nothing
+        var p = 0;
+        while (p + 2 <= tl) {
+            if (tl <= 400 || p < 200 || p % 14 == 0) {
+                var i = 0;
+                while (i < 4) {
+                    var v = 0;                         # nothing, the largest signed, the largest, one more
+                    if (i == 1) { v = 0x7FFF; }
+                    if (i == 2) { v = 0xFFFF; }
+                    if (i == 3) { v = (rekha_rd_u16(g_seed, rekha_rd_u32(g_seed, e + 8) + p) + 1) & 0xFFFF; }
+                    var ha = ct_field(len, e, p, v, 0);
+                    fields = fields + 1;
+                    if (ha != whole) { moved = moved + 1; }
+                    if (ha != ct_field(len, e, p, v, 1)) {
+                        bad = bad + 1;
+                        if (bad <= 8) {
+                            hb_puts(2, "cut_test: [");
+                            hb_puts(2, name);
+                            hb_puts(2, "] ");
+                            syscall(1, 2, g_seed + e, 4);
+                            hb_puts(2, " + ");
+                            fmt_int_fd(2, p);
+                            hb_puts(2, " = ");
+                            fmt_int_fd(2, v);
+                            hb_puts(2, ": an answer depends on a byte outside the font\n");
+                        }
+                    }
+                    i = i + 1;
+                }
+            }
+            p = p + 2;
+        }
+        t = t + 1;
+    }
+    check(bad, 0);
+    check(g_st_viol, 0);
+    check(moved * 5 > fields, 1);                      # (a fifth: most of CFF2 is two masters nothing reads at once)
+    hb_puts(1, "cut_test: ");
+    hb_puts(1, name);
+    hb_puts(1, " fields ");
+    fmt_int_fd(1, fields);
+    hb_puts(1, " changed an answer ");
+    fmt_int_fd(1, moved);
+    hb_puts(1, " read outside the font ");
+    fmt_int_fd(1, bad);
+    hb_puts(1, "\n");
+    return 0;
+}
+
+# ================================================================
+# D) refused allocations
+# ================================================================
+var g_ak = 0;                          # allocations asked for so far
+var g_fail_at = 0 - 1;                 # the one refused, or -1
+var g_fail_on = 0;                     # 1 = and every one after it
+
+fn ct_hook(n): i64 {
+    var k = g_ak;
+    g_ak = g_ak + 1;
+    if (g_fail_at >= 0) {
+        if (k == g_fail_at) { return 0; }
+        if (k > g_fail_at && g_fail_on == 1) { return 0; }
+    }
+    return hb_hook(n);
+}
+
+var CT_SFNT = 0;
+var CT_WOFF = 1;
+var CT_WOFF2 = 2;
+
+fn ct_open(kind, len): i64 {
+    var buf = g_fbuf + HB_GUARD;
+    if (kind == CT_WOFF) { return rekha_font_open_woff(buf, len); }
+    if (kind == CT_WOFF2) { return rekha_font_open_woff2(buf, len); }
+    return rekha_font_open(buf, len);
+}
+
+fn ct_refusals(name, kind, len): i64 {
+    g_sec = name;
+    memcpy(g_fbuf + HB_GUARD, g_seed, len);
+    sd_alloc_set(&ct_hook);
+    hb_sentinel(0);
+    hb_guards(len);
+    hb_stats_reset();
+    g_fail_at = 0 - 1;
+    g_ak = 0;
+    var f = ct_open(kind, len);
+    check(f != 0, 1);
+    var opening = g_ak;
+    var whole = ct_sweep(f, rekha_hint_ctx(f, 12));
+    var total = g_ak;
+    check(opening > 0, 1);
+    check(total > opening + 10, 1);
+    # a container differs from its SFNT in the opening alone
+    if (kind != CT_SFNT) { total = opening + 4; }
+    var differ = 0;
+    var lost = 0;
+    var unnamed = 0;
+    var none = 0;
+    var k = 0;
+    while (k < total) {
+        var on = 0;
+        while (on < 2) {
+            g_fail_on = on;
+            var h: i64[2];
+            var w = 0;
+            while (w < 2) {
+                hb_sentinel(w);
+                g_ak = 0;
+                g_fail_at = k;
+                f = ct_open(kind, len);
+                store64(&h + w * 8, ct_sweep(f, rekha_hint_ctx(f, 12)));
+                w = w + 1;
+            }
+            if (load64(&h) != load64(&h + 8)) { differ = differ + 1; }
+            if (f == 0) { none = none + 1; }
+            # memory again: this handle, whatever it was refused, answers as the first one did
+            g_fail_at = 0 - 1;
+            if (f != 0) {
+                if (ct_sweep(f, rekha_hint_ctx(f, 12)) != whole) { lost = lost + 1; }
+            }
+            # and a glyph refused for want of memory says so
+            if (f != 0 && kind == CT_SFNT) {
+                g_ak = 0;
+                g_fail_at = 0;
+                g_fail_on = 1;
+                if (rekha_load_glyph(f, 1) != 0) { unnamed = unnamed + 1; }
+                if (rekha_font_error(f) != REKHA_ERR_OOM) { unnamed = unnamed + 1; }
+                g_fail_at = 0 - 1;
+            }
+            on = on + 1;
+        }
+        k = k + 1;
+    }
+    check(differ, 0);
+    check(lost, 0);
+    check(unnamed, 0);
+    check(g_st_viol, 0);
+    check(none > 0, 1);
+    hb_puts(1, "cut_test: ");
+    hb_puts(1, name);
+    hb_puts(1, " refusals ");
+    fmt_int_fd(1, total * 2);
+    hb_puts(1, " no font ");
+    fmt_int_fd(1, none);
+    hb_puts(1, " read a refused block ");
+    fmt_int_fd(1, differ);
+    hb_puts(1, " never recovered ");
+    fmt_int_fd(1, lost);
+    hb_puts(1, "\n");
+    sd_alloc_set(&hb_hook);
+    return 0;
+}
+
+# ================================================================
+# The seed with what mutate_test's lack. Glyph g of 1..5 is a triangle; two axes, wght and wdth.
+# ================================================================
+var MT_TAG_STAT = 0x53544154;
+var MT_TAG_GASP = 0x67617370;
+var MT_TAG_VHEA = 0x76686561;
+var MT_TAG_VMTX = 0x766D7478;
+var MT_TAG_VORG = 0x564F5247;
+var MT_TAG_VVAR = 0x56564152;
+var MORE_NG = 6;
+
+# A store of `nitems` rows over two regions, one per axis, its deltas 32 and 16 bits: row i is -70000 - i
+# along wght and 3 + i along wdth.
+fn more_ivs(nitems): i64 {
+    var len = 10 + nitems * 6;
+    hw16(1); hw32(12 + len); hw16(1); hw32(12);
+    hw16(nitems); hw16(0x8001); hw16(2); hw16(0); hw16(1);
+    var i = 0;
+    while (i < nitems) {
+        w32(0 - 70000 - i);
+        w16(3 + i);
+        i = i + 1;
+    }
+    hw16(2); hw16(2);
+    w16(0); w16(0x4000); w16(0x4000); w16(0); w16(0); w16(0);
+    w16(0); w16(0); w16(0); w16(0); w16(0x4000); w16(0x4000);
+    return 0;
+}
+
+# A DeltaSetIndexMap sending glyph g to row g: format `fmt`, two-byte entries
+fn more_map(fmt, ng): i64 {
+    hw8(fmt); hw8(0x17);
+    if (fmt == 0) { hw16(ng); } else { hw32(ng); }
+    var g = 0;
+    while (g < ng) { hw16(g); g = g + 1; }
+    return 0;
+}
+
+fn seed_more(dst): i64 {
+    mt_reset();
+    var ng = MORE_NG;
+    tb_head(1);
+    tb_hhea(2);
+    tb_maxp10(ng);
+    mt_begin(MT_TAG_HMTX);                             # two long metrics, then bearings
+    w16(500); w16(10); w16(600); w16(20); w16(30); w16(40); w16(50); w16(60);
+    mt_end();
+    tb_cmap(5);
+    tb_os2();
+    tb_post();
+    mt_begin(MT_TAG_GASP); hw16(1); hw16(3); hw16(8); hw16(2); hw16(20); hw16(1); hw16(0xFFFF); hw16(15); mt_end();
+
+    # name: 'Aé' as Windows UTF-16 (id 1), Macintosh Roman (2), Unicode (3), an unread Macintosh script (4)
+    mt_begin(MT_TAG_NAME);
+    hw16(0); hw16(4); hw16(54);
+    hw16(3); hw16(1); hw16(1033); hw16(1); hw16(4); hw16(0);
+    hw16(1); hw16(0); hw16(0); hw16(2); hw16(2); hw16(4);
+    hw16(0); hw16(3); hw16(0); hw16(3); hw16(4); hw16(0);
+    hw16(1); hw16(1); hw16(11); hw16(4); hw16(2); hw16(4);
+    w16(65); w16(0xE9); w8(65); w8(0x8E);
+    mt_end();
+
+    mt_begin(MT_TAG_VHEA);
+    w32(0x00011000); w16(700); w16(0 - 300); w16(50); w16(1000); w16(0); w16(0); w16(0);
+    w16(0); w16(1); w16(5); wn(8); w16(0); hw16(2);
+    mt_end();
+    mt_begin(MT_TAG_VMTX); w16(1000); w16(100); w16(1100); w16(90); w16(80); w16(70); w16(60); w16(50); mt_end();
+    mt_begin(MT_TAG_VORG);
+    hw16(1); w16(0); w16(880); hw16(2); hw16(1); w16(900); hw16(3); w16(870);
+    mt_end();
+
+    mt_begin(MT_TAG_FVAR);
+    hw16(1); hw16(0); hw16(16); hw16(2); hw16(2); hw16(20); hw16(2); hw16(14);
+    hw32(0x77676874); hw32(100 * 65536); hw32(400 * 65536); hw32(900 * 65536); hw16(0); hw16(256);
+    hw32(0x77647468); hw32(50 * 65536); hw32(100 * 65536); hw32(200 * 65536); hw16(1); hw16(257);
+    hw16(258); hw16(0); hw32(900 * 65536); hw32(50 * 65536); hw16(300);
+    hw16(259); hw16(0); hw32(100 * 65536); hw32(200 * 65536); hw16(0xFFFF);
+    mt_end();
+    mt_begin(MT_TAG_AVAR);
+    hw16(1); hw16(0); hw16(0); hw16(2);
+    hw16(3); hw16(0xC000); hw16(0xC000); hw16(0); hw16(0); hw16(0x4000); hw16(0x4000);
+    hw16(4); hw16(0xC000); hw16(0xC000); hw16(0); hw16(0); hw16(0x2000); hw16(0x3000); hw16(0x4000); hw16(0x4000);
+    mt_end();
+
+    mt_begin(MT_TAG_HVAR);                             # an advance map and a bearing map, one of each format
+    hw16(1); w16(0); hw32(20 + 16 + 18); hw32(20); hw32(36); hw32(0);
+    more_map(0, ng);
+    more_map(1, ng);
+    more_ivs(ng);
+    mt_end();
+    mt_begin(MT_TAG_VVAR);
+    hw16(1); w16(0); hw32(24 + 18 * 3); hw32(24); hw32(42); hw32(0); hw32(60);
+    more_map(1, ng);
+    more_map(1, ng);
+    more_map(1, ng);
+    more_ivs(ng);
+    mt_end();
+    mt_begin(MT_TAG_MVAR);
+    hw16(1); w16(0); w16(0); hw16(8); hw16(3); hw16(36);
+    w32(0x7374726F); w16(0); w16(1);                   # stro
+    w32(0x76617363); w16(0); w16(2);                   # vasc
+    w32(0x78686774); w16(0); w16(0);                   # xhgt
+    more_ivs(3);
+    mt_end();
+
+    mt_begin(MT_TAG_STAT);                             # one value of each format
+    hw16(1); w16(1); hw16(8); hw16(2); hw32(20); hw16(4); hw32(36); hw16(2);
+    w32(0x77676874); hw16(256); hw16(0);
+    w32(0x77647468); hw16(257); hw16(1);
+    hw16(8); hw16(20); hw16(40); hw16(56);
+    hw16(1); hw16(0); hw16(2); hw16(260); hw32(400 * 65536);
+    hw16(2); hw16(1); hw16(0); hw16(261); hw32(100 * 65536); hw32(80 * 65536); hw32(120 * 65536);
+    hw16(3); hw16(0); hw16(1); hw16(262); hw32(400 * 65536); hw32(700 * 65536);
+    hw16(4); hw16(2); hw16(0); hw16(263); hw16(0); hw32(900 * 65536); hw16(1); hw32(50 * 65536);
+    mt_end();
+
+    # GPOS: lookup 0 an extension to a class pair (glyphs 1, 2 by class against 3, 4), lookup 1 a glyph pair
+    # behind a range coverage
+    mt_begin(MT_TAG_GPOS);
+    hw16(1); hw16(0); hw16(10); hw16(12); hw16(28);
+    hw16(0);
+    hw16(1); hw32(0x6B65726E); hw16(8);
+    hw16(0); hw16(2); hw16(0); hw16(1);
+    hw16(2); hw16(6); hw16(84);                        # LookupList at 28
+    hw16(9); hw16(0); hw16(1); hw16(8);                # Lookup at 34
+    hw16(1); hw16(2); hw32(8);                         # extension at 42, its PairPos at 50
+    hw16(2); hw16(32); hw16(4); hw16(0); hw16(40); hw16(48); hw16(2); hw16(2);
+    hw16(0); hw16(5); hw16(0 - 7); hw16(0 - 50);
+    w32(0); w32(0);
+    hw16(1); hw16(2); hw16(1); hw16(2);                # +32 Coverage {1, 2}
+    hw16(1); hw16(2); hw16(1); hw16(1);                # +40 ClassDef 1: glyph 2 is class 1
+    hw16(2); hw16(1); hw16(3); hw16(4); hw16(1);       # +48 ClassDef 2: glyphs 3..4 are class 1
+    wn(4);
+    hw16(2); hw16(0); hw16(1); hw16(8);                # Lookup at 112
+    hw16(1); hw16(22); hw16(4); hw16(0); hw16(2); hw16(14); hw16(14);
+    hw16(1); hw16(5); hw16(0 - 33); wn(2);             # +14 PairSet
+    hw16(2); hw16(1); hw16(3); hw16(4); hw16(0);       # +22 Coverage 3..4
+    mt_end();
+
+    var lo: i64[8];
+    var g0 = mt_begin(MT_TAG_GLYF);
+    var g = 0;
+    while (g < ng) {
+        store64(&lo + g * 8, g_sbn - g0);
+        if (g > 0) {
+            pt(g * 10, 0, 1); pt(300, g * 5, 1); pt(100, 400, 1); ep();
+            tg_simple(g_ins, 0);
+        }
+        g = g + 1;
+    }
+    store64(&lo + ng * 8, g_sbn - g0);
+    mt_end();
+    mt_begin(MT_TAG_LOCA);
+    g = 0;
+    while (g <= ng) { w32(load64(&lo + g * 8)); g = g + 1; }
+    mt_end();
+    return mt_write(dst, 0x00010000);
+}
+
+# ⚠ A table rekha drops would be cut for nothing: each of this seed's answers, at the default and at the
+# axes' maxima.
+fn ct_more(len): i64 {
+    g_sec = "the seed";
+    sd_alloc_set(0);
+    var f = rekha_font_open(g_seed, len);
+    check(rekha_kern_source(f), 2);
+    check(rekha_kern_pair(f, 1, 3), 5);                # class 0 against class 1, through the extension
+    check(rekha_kern_pair(f, 2, 4), 0 - 50);
+    check(rekha_kern_pair(f, 2, 5), 0 - 7);
+    check(rekha_kern_pair(f, 4, 5), 0 - 33);           # the second lookup
+    check(rekha_name_at_utf8(f, 0, g_nb, 64), 3);
+    check(rekha_name_at_utf8(f, 1, g_nb, 64), 3);
+    check(load8(g_nb + 1), 0xC3);
+    check(rekha_name_at_utf8(f, 2, g_nb, 64), 3);
+    check(rekha_name_at_utf8(f, 3, g_nb, 64), 0);
+    check(rekha_gasp_behavior(f, 12), 1);
+    check(rekha_stat_value_count(f), 4);
+    check(rekha_stat_value_max(f, 1), 120 * 65536);
+    check(rekha_stat_value_linked(f, 2), 700 * 65536);
+    check(rekha_stat_value_value(f, 3, 1), 50 * 65536);
+    check(rekha_advance_height(f, 5), 1100);
+    check(rekha_top_side_bearing(f, 2), 80);
+    check(rekha_vert_origin_y(f, 3), 870);
+    check(rekha_vert_origin_y(f, 2), 880);
+    check(rekha_var_instance_ps_name_id(f, 0), 300);
+    check(rekha_var_set_axis(f, 1, 200 * 65536), 1);   # wdth: row g is 3 + g
+    check(rekha_advance_width(f, 1), 604);
+    check(rekha_left_side_bearing(f, 2), 35);
+    check(rekha_advance_height(f, 2), 1105);
+    check(rekha_top_side_bearing(f, 1), 94);
+    check(rekha_vert_origin_y(f, 3), 876);
+    check(rekha_var_set_axis(f, 0, 900 * 65536), 1);   # wght: and -70000 - g
+    check(rekha_hvar_advance_delta(f, 2), 0 - 69997);
+    check(rekha_vert_ascender(f), 700 - 69997);
+    check(rekha_var_set_axis(f, 0, 400 * 65536), 1);
+    check(rekha_var_set_axis(f, 1, 125 * 65536), 1);   # a quarter of the way, which avar makes 0.375
+    check(rekha_var_coord(f, 1), 0x6000);              # 16.16
+    check(rekha_outline_n_points(rekha_load_glyph(f, 5)), 3);
+    sd_alloc_set(&hb_hook);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    g_prog = "cut_test";
+    HB_POOL_CAP = 32 * 1048576;
+    g_pool = alloc(HB_POOL_CAP);
+    g_fbuf = alloc(HB_GUARD + HB_FCAP + HB_GUARD);
+    g_sb = alloc(262144);
+    g_hot = alloc(4096 * 8);
+    g_hotf = alloc(4096 * 8);
+    HB_BLOCK_GAP = 64;
+    g_tt = alloc(32 * 24);
+    g_cs = alloc(4096);
+    g_px = alloc(64 * 8);
+    g_py = alloc(64 * 8);
+    g_pon = alloc(64 * 8);
+    g_pe = alloc(16 * 8);
+    g_fl = alloc(64);
+    g_ins = alloc(64);
+    g_nb = alloc(256);
+    g_seed = alloc(WCAP);
+    g_blk = alloc(WCAP);
+    g_tmp = alloc(WCAP * 2);
+    g_desc = alloc(64 * 32);
+    g_gx = alloc(WCAP);
+    g_hx = alloc(65536);
+    g_snc = alloc(65536);
+    g_snp = alloc(65536);
+    g_sfl = alloc(65536);
+    g_sgl = alloc(65536);
+    g_scm = alloc(65536);
+    g_sbb = alloc(65536);
+    g_sin = alloc(65536);
+    g_sbm = alloc(4096);
+    g_sov = alloc(4096);
+    var sf = alloc(WCAP);
+    g_ask = alloc(ASK_CAP * 24);
+    ask_all();
+    ct_nulls();
+    sd_alloc_set(&hb_hook);
+
+    var len = seed_cff(g_seed);
+    ct_cuts("cff", len);
+    ct_fields("cff", len);
+    ct_refusals("cff", CT_SFNT, len);
+    g_expert = 1;
+    len = seed_cff(g_seed);
+    g_expert = 0;
+    ct_cuts("expert", len);
+    ct_fields("expert", len);
+    len = seed_cff2(g_seed);
+    ct_cuts("cff2", len);
+    ct_fields("cff2", len);
+    ct_refusals("cff2", CT_SFNT, len);
+    len = seed_more(g_seed);
+    ct_more(len);
+    ct_cuts("more", len);
+    ct_fields("more", len);
+    ct_refusals("more", CT_SFNT, len);
+    len = seed_tt(g_seed);
+    ct_cuts("gvar", len);
+    ct_fields("gvar", len);
+    ct_refusals("gvar", CT_SFNT, len);
+    memcpy(sf, g_seed, len);
+    len = woff_build(sf, g_seed, 1);
+    ct_refusals("woff", CT_WOFF, len);
+    g_brotli = 1;
+    len = w2_build_xform(sf, g_seed, g_desc);
+    ct_refusals("woff2", CT_WOFF2, len);
+    check(g_pool_over, 0);
+    sd_alloc_set(0);
+
+    hb_puts(1, "cut_test: ");
+    fmt_int_fd(1, g_n);
+    hb_puts(1, " checks\n");
+    if (g_fails == 0) {
+        hb_puts(1, "cut_test: PASS (null handles, table cuts, fields, refused allocations)\n");
+    } else {
+        hb_puts(2, "cut_test: FAIL\n");
+    }
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

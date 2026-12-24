@@ -31,7 +31,8 @@
 #   - a major version other than 2, or a headerSize under 5;
 #   - a Top DICT that does not lie inside the table, or that names no CharStrings or no FDArray;
 #   - any INDEX whose u32 count, offSize, offset array or last offset does not fit;
-#   - an FDSelect in a format other than 0 or 3 — CFF2's format 4 exists and rekha does not read it;
+#   - an FDSelect in a format other than 0, 3 or 4, or a format 4 that does not map every glyph to a
+#     Font DICT the FDArray has, or that maps more than `maxp` counts;
 #   - an ItemVariationStore whose declared length, format, subtable count or subtable offset does
 #     not fit, once something actually asks it for a region count;
 #   - a `vsindex` naming a subtable the store does not have, or appearing after a `blend` or twice
@@ -143,14 +144,39 @@ fn rekha_cff2_priv_ivd(buf, cff, end, a, b, vstore): i64 {
     return ivd;
 }
 
-# Validate an FDSelect at `sel` covering `n` glyphs. 1 when rekha can read it, 0 otherwise.
-# ⛔ Formats 0 and 3 only. CFF2 also defines format 4 (u32 ranges, for fonts past 65,535 glyphs);
-# rekha refuses it rather than mis-reading its wider fields as format 3's.
-fn rekha_cff2_fdselect_ok(buf, sel, end, n): i64 {
+# Validate an FDSelect at `sel` covering `n` glyphs over `nfd` Font DICTs. 1 when rekha can read it.
+# Format 4 is CFF2's own (1.2.4), format 3 with wider fields: count u32 · {first glyph u32 · FD u16} per
+# range · u32, one past the last glyph. HarfBuzz and fontTools read it. ⚠ FreeType 2.14.3 does not
+# (CFF_Load_FD_Select): it drops a face with two or more Font DICTs, and with one never looks here.
+# ⛔ Refused by HarfBuzz's rules (hb-ot-cff-common.hh, FDSelect3_4::sanitize), unless its ranges start at 0,
+# rise, name DICTs that exist, and end no sooner than `n` nor past `most`, the glyphs `maxp` counts, which
+# are more than `n` when a VARC table draws the rest. Formats 0 and 3, read before 1.2.4, answer a bad
+# range one glyph at a time instead.
+fn rekha_cff2_fdselect_ok(buf, sel, end, n, most, nfd): i64 {
     if (sel + 1 > end) { return 0; }
     var fmt = load8(buf + sel);
     if (fmt == 0) {
         if (sel + 1 + n > end) { return 0; }
+        return 1;
+    }
+    if (fmt == 4) {
+        if (sel + 5 > end) { return 0; }
+        var nr4 = rekha_rd_u32(buf, sel + 1);
+        if (nr4 < 1) { return 0; }
+        if (sel + 5 + nr4 * 6 + 4 > end) { return 0; }
+        if (most < n) { most = n; }
+        var at = sel + 5;
+        var first = rekha_rd_u32(buf, at);
+        if (first != 0) { return 0; }
+        while (nr4 > 0) {
+            var next = rekha_rd_u32(buf, at + 6);        # the next range's first, or the end
+            if (next <= first || next > most) { return 0; }
+            if (rekha_rd_u16(buf, at + 4) >= nfd) { return 0; }
+            first = next;
+            at = at + 6;
+            nr4 = nr4 - 1;
+        }
+        if (first < n) { return 0; }
         return 1;
     }
     if (fmt != 3) { return 0; }
@@ -159,6 +185,23 @@ fn rekha_cff2_fdselect_ok(buf, sel, end, n): i64 {
     if (nr < 1) { return 0; }
     if (sel + 3 + nr * 3 + 2 > end) { return 0; }
     return 1;
+}
+
+# The Font DICT a format 4 FDSelect (validated at open) gives glyph `gid`, or -1 outside its ranges.
+fn rekha_cff2_fd4(buf, sel, gid): i64 {
+    if (gid < 0) { return 0 - 1; }
+    var lo = 0;
+    var hi = rekha_rd_u32(buf, sel + 1);
+    while (lo < hi) {                                    # the first range that ends past gid
+        var mid = (lo + hi) / 2;
+        if (rekha_rd_u32(buf, sel + 11 + mid * 6) <= gid) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo == rekha_rd_u32(buf, sel + 1)) { return 0 - 1; }
+    return rekha_rd_u16(buf, sel + 9 + lo * 6);
 }
 
 # Resolve the 'CFF2' table of `f` into the RekhaFont cache, the way rekha_cff_resolve does for
@@ -209,7 +252,7 @@ fn rekha_cff2_resolve(f): i64 {
     if (fsr == 1) {                                                                # FDSelect
         if (load64(&d + 8) < 0) { return 0; }
         fdselect = cff + load64(&d + 8);
-        if (rekha_cff2_fdselect_ok(buf, fdselect, end, n) == 0) { return 0; }
+        if (rekha_cff2_fdselect_ok(buf, fdselect, end, n, load64(f + 56), nfd) == 0) { return 0; }
     }
 
     var vstore = 0;

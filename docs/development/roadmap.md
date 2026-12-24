@@ -1,8 +1,8 @@
 # rekha — Roadmap
 
-> **Status:** stable — **1.2.3** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
-> promised for 1.x. Open filings: **none**. **Next: 1.2.4, the last CFF refusals about missing
-> data.** Every item of work has a release below. | **Last updated:** 2026-12-24
+> **Status:** stable — **1.2.4** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
+> promised for 1.x. Open filings: **none**. **Next: 1.2.5, `kern` format 2.**
+> Every item of work has a release below. | **Last updated:** 2026-12-24
 >
 > This file is the **forward ladder**: **▶ Next**, then **▶ Scheduled**, every release pinned.
 > Shipped history lives in [`CHANGELOG.md`](../../CHANGELOG.md), with the measurement each claim
@@ -43,7 +43,7 @@ stability promise in [`docs/api/README.md`](../api/README.md):
 
 ---
 
-## ▶ Next — 1.2.4, the last CFF refusals about missing data (patch)
+## ▶ Next — 1.2.5, `kern` format 2 (patch)
 
 The first slot of the ladder below.
 
@@ -53,21 +53,14 @@ The first slot of the ladder below.
 
 ### 1.2.x — the formats still refused or skipped
 
-#### 1.2.4 — the last CFF refusals about missing data (patch)
-
-- **The Expert and ExpertSubset charsets**: a `seac` on a font that uses one is refused because rekha
-  does not carry the two tables (`src/cff.cyr:666`), not because the font is malformed.
-- **CFF2 FDSelect format 4**, the 32-bit-gid form, refused today (`src/cff2.cyr:34`, *"an FDSelect in
-  a format other than 0 or 3"*). No observed font needs it.
-
 #### 1.2.5 — `kern` format 2 (patch)
 
 - The two-dimensional class array (`src/kern.cyr:31-32`: *"Format 2's two-dimensional class array is
   rare and is not read"*). A font with
   one beside a format 0 kerns from the format 0 today; none of the 16 host `kern` fonts needed it.
 
-1.2.4 and 1.2.5 each turn a refusal or a skip into the font's own answer — fixes, measured against the
-font's tables (fontTools) and against FreeType, in patches.
+It turns a skip into the font's own answer — a fix, measured against the font's tables (fontTools) and
+against FreeType, in a patch.
 
 ### 1.3.x — what a composite and a variable font mean for metrics
 
@@ -237,6 +230,9 @@ docs/development/roadmap.md"* point here. `src/hint.cyr` unless another file is 
 | An `avar` map is applied without the spec's −1 / 0 / +1 anchors, as FreeType applies it; a fromCoordinate that does not increase leaves the coordinate **unmapped**, where FreeType divides by the difference | `rekha_var_avar`, `src/var.cyr:171` | kept (1.1.2 audit) |
 | A CFF `hintmask` that brings stems of its own after the mask is in force is **refused**: FreeType reads no mask bytes there and runs them as operators | `src/cff.cyr:1013` | kept (1.1.2 audit) |
 | A CFF `endchar` with six or more operands after the width is **refused**, where FreeType takes a `seac` of the top four | `src/cff.cyr:1064` | kept (1.1.2 audit) |
+| A `seac` that names an **unassigned** Standard Encoding code is refused, as HarfBuzz refuses it, where FreeType and fontTools draw `.notdef` in that place | `rekha_cff_seac`, `src/cff.cyr` | kept (1.2.4) — a box is not the accent the font asked for |
+| A CFF2 **FDSelect format 4** is read by HarfBuzz's rules: it starts at glyph 0, rises, names Font DICTs that exist, and ends between the font's last charstring and `maxp`'s last glyph, or the font has no outlines. FreeType 2.14.3 reads no format 4: it refuses a face with two or more Font DICTs, and with one never looks at the table | `rekha_cff2_fdselect_ok`, `src/cff2.cyr` | kept (1.2.4) |
+| A CFF font with **more glyphs than its predefined charset lists** opens, and draws; FreeType refuses the face | `rekha_cff_resolve`, `src/cff.cyr` | kept (1.2.4) — the outlines are sound, and only a `seac` asks the charset anything |
 | An outline past **4,096 points** is refused (OOM `"point cap"`); FreeType has no such cap. One host glyph trips it: CodeNewRoman Nerd Font's U+E783, 4,220 points, in 9 faces | `src/glyf.cyr:133` | → the raisable load ceilings item (1.x) |
 | Every interpreter arithmetic result is **clamped** to TrueType's 32-bit range, where FreeType on LP64 keeps FT_Long values whole — a value past 2^31 that a later `DIV` brings back draws differently | `REKHA_HINT_CLAMP` `:118`; `rekha_hint_push` | kept — reached only by bytecode that leaves the 32-bit range (1.1.2 audit) |
 

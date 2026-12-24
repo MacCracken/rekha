@@ -7,7 +7,8 @@
 # group C a CID-keyed font (FDArray + FDSelect formats 0 and 3, per-FD local Subrs); group D the resolve
 # refusals; group E cubic emission to sadish verbs + a fill; group F exact allocation; group G an A/B
 # guard differential over every cut of the CFF table and a seeded mutation loop over its bytes;
-# group H the cases mutation testing asked for; group I `seac`; group J the upem-scaled readers.
+# group H the cases mutation testing asked for; group I `seac`; group J the upem-scaled readers; group M every
+# DICT number form, CID table, charset and charstring at its edges.
 # The same decoder was checked against an independent Python reference on all 405 CFF faces of the dev
 # host (CHANGELOG 0.4.2); this suite is what CI can run.
 # Exit code = failed checks; each failure prints its number, group, got and want.
@@ -271,6 +272,9 @@ var g_gs_at = 0;        # absolute offsets of the last build's Global Subr INDEX
 var g_cs_at = 0;        # Private DICT and local Subrs INDEX
 var g_priv0 = 0;
 var g_ls_at = 0;
+var g_q_cset = 0;       # and of three Top DICT operands (29 and four bytes): charset, FDArray, FDSelect
+var g_q_fda = 0;
+var g_q_fds = 0;
 
 # Options for the next build.
 var o_cstype = 2;       # CharstringType operand, or 0 to omit the operator
@@ -279,13 +283,13 @@ var o_offsize = 4;      # the CharStrings INDEX offSize (5 is written genuinely,
 var o_cid = 0;          # 0 = name-keyed; 3 = CID with FDSelect format 3; 10 = format 0
 var o_nocs = 0;         # omit CharStrings from the Top DICT
 # charset (Top DICT 15), for `seac`: 0 = omit the operator (the ISOAdobe default, where SID i IS
-# glyph i) · 1 / 2 = the Expert predefined charsets, which rekha does not carry · 10 / 11 / 12 = a
+# glyph i) · 1 / 2 = the Expert predefined charsets · 10 / 11 / 12 = a
 # custom charset in format 0 / 1 / 2, one glyph per entry, SIDs from g_sids · 13 = format 1 as ONE
 # range covering every glyph, so nLeft > 0 and the range arithmetic is exercised.
 var o_charset = 0;
 var g_sids = 0;         # i64[ng]: the SID of each glyph, index 1..ng-1 (glyph 0 is always .notdef)
 var o_upem = 1000;      # head.unitsPerEm, which the FontMatrix is folded with
-var o_fmtx = 0;         # 1 = put the g_fm bytes in the Top DICT (a FontMatrix, or a broken one)
+var o_fmtx = 0;         # 1 = put the g_fm bytes in the Top DICT (a FontMatrix, or a broken one); 2 = as its last
 var o_fdmtx = 0;        # 1 = put them in FD 0's Font DICT instead (CID; rekha must refuse)
 # 1.1.2 audit, a malformed DICT: 1 CharStrings with two operands · 2 CharStrings twice · 3 a REAL
 # CharStrings offset · 4 Subrs with three operands · 5 (CID) a ROS with two operands
@@ -457,7 +461,7 @@ fn build(cs, gs, ls, ls1): i64 {
 
     # Top DICT contents
     var q = top;
-    if (o_fmtx != 0) {
+    if (o_fmtx == 1) {
         memcpy(FB + q, g_fm, g_fmn);
         q = q + g_fmn;
     }
@@ -492,6 +496,7 @@ fn build(cs, gs, ls, ls1): i64 {
     if (o_charset != 0) {
         var cv = o_charset;
         if (o_charset >= 10) { cv = charset_at - cff; }
+        g_q_cset = q;
         q = q + d_int(FB, q, cv);
         store8(FB + q, 15);
         q = q + 1;
@@ -508,15 +513,18 @@ fn build(cs, gs, ls, ls1): i64 {
         store8(FB + q, 12);
         store8(FB + q + 1, 30);
         q = q + 2;
+        g_q_fda = q;
         q = q + d_int(FB, q, fdarray - cff);
         store8(FB + q, 12);
         store8(FB + q + 1, 36);
         q = q + 2;
+        g_q_fds = q;
         q = q + d_int(FB, q, fdselect - cff);
         store8(FB + q, 12);
         store8(FB + q + 1, 37);
         q = q + 2;
     }
+    if (o_fmtx == 2) { memcpy(FB + q, g_fm, g_fmn); }
 
     var clen = p - cff;
     put_u32(FB, 76, REKHA_TAG_CFF);
@@ -1366,7 +1374,8 @@ fn seac_load(mode, bch, ach, width, nested): i64 {
     if (nested != 0) {
         cs_n(0); cs_n(0); cs_n(65); cs_n(66); cs_op(14);
     } else {
-        cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5); cs_op(14);
+        cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5);
+        if ((g_seac_fx & 4) == 0) { cs_op(14); }
     }
     tab_add(cs);
     cs_reset(); cs_n(1); cs_n(2); cs_op(21); cs_n(3); cs_n(0); cs_op(5); cs_op(14); tab_add(cs);
@@ -1397,6 +1406,79 @@ fn seac_expect(): i64 {
     pt(2, 101, 202, 1);
     pt(3, 104, 202, 1);
     ends2(1, 3);
+    return 0;
+}
+
+# ⭐ The Expert charsets (1.2.4): `ng` glyphs under charset `cset`, glyph g a line from (g, 0) to (g, 9), and
+# the last a seac of codes (bch, ach). Returns the point count and leaves the accent's x, 0 when empty.
+var g_ax = 0;
+fn expert_load(cset, ng, bch, ach): i64 {
+    var cs = tab_new();
+    var i = 0;
+    while (i < ng) {
+        cs_reset();
+        if (i < ng - 1) { cs_n(i); cs_n(0); cs_op(21); cs_n(0); cs_n(9); cs_op(5); }
+        if (i == ng - 1) { cs_n(100); cs_n(200); cs_n(bch); cs_n(ach); }
+        cs_op(14);
+        tab_add(cs);
+        i = i + 1;
+    }
+    opts_reset();
+    o_charset = cset;
+    var len = build(cs, tab_new(), tab_new(), 0);
+    g_f = rekha_font_open(FB, len);
+    var np = load(ng - 1);
+    g_ax = 0;
+    if (np == 4) { g_ax = load64(rekha_outline_xs(g_o) + 16) - 100; }
+    return np;
+}
+
+fn t_expert(): i64 {
+    # every SID a seac can name, in both charsets, against the lists held to fontTools
+    var vec = alloc(150 * 8);
+    var cset = 1;
+    while (cset <= 2) {
+        cff_expert_fill(vec, cset);
+        var has = 0;
+        var bad = 0;
+        var sid = 1;
+        while (sid < 150) {
+            var want = load64(vec + sid * 8);
+            if (want > 0) { has = has + 1; } else { want = 0 - 1; }
+            if (rekha_cff_expert_gid(cset, sid) != want) { bad = bad + 1; }
+            sid = sid + 1;
+        }
+        check(has, 9);
+        check(bad, 0);
+        cset = cset + 1;
+    }
+    # and through a font: space under fi, comma under fraction, hyphen under semicolon
+    check(expert_load(1, 60, 32, 174), 4);
+    pt(0, 1, 0, 1);
+    check(g_ax, 46);
+    check(expert_load(1, 60, 44, 164), 4);
+    pt(0, 12, 0, 1);
+    check(g_ax, 15);
+    check(expert_load(2, 60, 32, 174), 4);
+    check(g_ax, 41);
+    check(expert_load(2, 60, 45, 59), 4);
+    pt(0, 9, 0, 1);
+    check(g_ax, 23);
+    # ⛔ a glyph the font does not have: fl is glyph 47 or 42. With one fewer it would be the seac itself
+    check(expert_load(1, 49, 32, 175), 4);
+    check(g_ax, 47);
+    check(expert_load(1, 47, 32, 175), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    check(expert_load(2, 44, 32, 175), 4);
+    check(g_ax, 42);
+    check(expert_load(2, 42, 32, 175), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    # ...and named as missing by the charset itself, before the CharStrings are asked for it
+    check(rekha_cff_sid_to_gid(g_f, 109), 41);
+    check(rekha_cff_sid_to_gid(g_f, 110), 0 - 1);
+    expert_load(1, 47, 32, 174);
+    check(rekha_cff_sid_to_gid(g_f, 109), 46);
+    check(rekha_cff_sid_to_gid(g_f, 110), 0 - 1);
     return 0;
 }
 
@@ -1443,10 +1525,10 @@ fn t_seac(): i64 {
     check(seac_load(10, 65, 67, 0, 0), 0);           # achar does
     check(seac_load(10, 65, 66, 0, 1), 0);           # the base is itself a seac
     check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);   # a refusal is named (1.1.2 audit)
-    check(seac_load(1, 65, 66, 0, 0), 0);            # the Expert predefined charset
-    check(rekha_font_error(g_f), REKHA_ERR_UNSUPPORTED);  # rekha's missing table, not the font's
-    check(seac_load(2, 65, 66, 0, 0), 0);            # ExpertSubset
-    check(rekha_font_error(g_f), REKHA_ERR_UNSUPPORTED);
+    check(seac_load(1, 65, 66, 0, 0), 0);            # A and B, which neither Expert charset has
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    check(seac_load(2, 65, 66, 0, 0), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
     check(seac_load(0, 65, 66, 0, 0), 0);            # ISOAdobe: SID 34 is glyph 34, past this font
     check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
 
@@ -1497,6 +1579,8 @@ fn t_seac(): i64 {
     check(g_f != 0, 1);
     check(load(3), 0);
     check(rekha_outline_n_contours(g_o), 0);
+
+    t_expert();
 
     # the Standard Encoding itself, against the table generated from fontTools
     var vec = alloc(256 * 8);
@@ -1933,6 +2017,238 @@ fn t_audit112(): i64 {
     return 0;
 }
 
+# ================================================================
+# M) DICT numbers, CID tables, charsets and charstrings at their edges (1.2.4, from scripts/branch_cov.py)
+# ================================================================
+fn fm_hex(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var hi = load8(s + i) - 48;
+        var lo = load8(s + i + 1) - 48;
+        if (hi > 9) { hi = hi - 7; }
+        if (lo > 9) { lo = lo - 7; }
+        fm_b(hi * 16 + lo);
+        i = i + 2;
+    }
+    return 0;
+}
+
+# A 100-unit em under [0.01 0 0 0.01 e f], where `ef` is the hex of the last two operands: the line from (0, 0)
+# to (100, 200) lands at (x, y) and beyond. 0.01 is `one`.
+fn m_move(one, ef, x, y): i64 {
+    opts_reset();
+    o_upem = 100;
+    o_fmtx = 1;
+    fm_hex(one); fm_hex("8B8B"); fm_hex(one); fm_hex(ef);
+    fm_op();
+    check(k_build() != 0, 1);
+    check(load(0), 2);
+    pt(0, x, y, 1);
+    pt(1, x + 100, y + 200, 1);
+    return 0;
+}
+
+# The same with an operand no matrix may hold: the CFF is refused.
+fn m_bad(ef): i64 {
+    opts_reset();
+    o_upem = 100;
+    o_fmtx = 1;
+    fm_hex("1E1C2F"); fm_hex("8B8B"); fm_hex("1E1C2F"); fm_hex(ef);
+    fm_op();
+    check(k_build() != 0, 1);
+    check(load64(g_f + 176), 0);
+    empty(0);
+    return 0;
+}
+
+# The Top DICT ends with the bytes `s`, which begin a number: the CFF is refused.
+fn m_cut(s): i64 {
+    opts_reset();
+    o_fmtx = 2;
+    fm_hex(s);
+    check(k_build() != 0, 1);
+    check(load64(g_f + 176), 0);
+    empty(0);
+    return 0;
+}
+
+fn m_reopen(): i64 {
+    g_f = rekha_font_open(FB, g_font_len);
+    return check(g_f != 0, 1);
+}
+
+# Reopen the font as patched: the CFF is refused, and then as it was, which draws.
+fn m_refused(at, bytes, v): i64 {
+    var was = rekha_rd_u32(FB, at);
+    if (bytes == 1) { store8(FB + at, v); }
+    if (bytes == 4) { put_u32(FB, at, v); }
+    m_reopen();
+    check(load64(g_f + 176), 0);
+    empty(1);
+    put_u32(FB, at, was);
+    m_reopen();
+    check(load(1), 2);
+    return 0;
+}
+
+fn m_cid(cs, l0, l1, kind, size): i64 {
+    opts_reset();
+    o_cid = kind;
+    build(cs, tab_new(), l0, l1);
+    m_reopen();
+    var fda = load64(g_f + 200);
+    var sel = load64(g_f + 208);
+    check(sel + size, g_font_len);
+    # FDArray, then FDSelect: absent (12 99 is no operator), before the table, past it
+    m_refused(g_q_fda + 6, 1, 99);
+    m_refused(g_q_fda + 1, 4, 0 - 5);
+    m_refused(g_q_fda + 1, 4, 0x7FFFFFF0);
+    m_refused(g_q_fds + 6, 1, 99);
+    m_refused(g_q_fds + 1, 4, 0 - 5);
+    m_refused(g_q_fds + 1, 4, 0x7FFFFFF0);
+    m_refused(g_q_fda + 1, 4, g_gs_at - 2 - g_cff_at); # an FDArray of no Font DICTs (the empty String INDEX)
+    m_refused(fda + 3, 1, 0);                          # a Font DICT that starts before the INDEX's data
+    # the formats CFF does not have, 4 among them, and every cut of the one that is there
+    m_refused(sel, 1, 1);
+    m_refused(sel, 1, 2);
+    m_refused(sel, 1, 4);
+    m_refused(sel, 1, 255);
+    var c = 1;
+    while (c <= size) { m_refused(88, 4, g_cff_len - c); c = c + 1; }
+    if (kind == 3) { m_refused(sel + 2, 1, 0); }       # no ranges
+    return 0;
+}
+
+fn t_edges(): i64 {
+    g_group = "M edges";
+    # ── a FontMatrix's numbers. 0.01 as 1E-2, .01, 0.010000000000001, 1000000000000E-14 ──
+    m_move("1E1C2F", "8C8A", 100, 0 - 100);            # 1, -1
+    m_move("1EA01F", "1C006C1CFF94", 10800, 0 - 10800);        # 108, -108 in two bytes
+    m_move("1E0A010000000000001F", "F705FB05", 11300, 0 - 11300);   # 113, -113
+    m_move("1E1000000000000C14FF", "1D000000011DFFFFFFFF", 100, 0 - 100);
+    m_move("1E1C2F", "1E1B1F1EE1B1FF", 1000, 0 - 1000);       # 1E1, -1E1
+    m_move("1E1C2F", "1E1C30FF1EE1C30F", 0, 0);        # 1E-30 is nothing
+    m_bad("8B1E1B1000FF");                             # a four-digit exponent
+    m_bad("8B1E1B18FF");                               # 1E18: past what 16.16 holds
+    m_bad("8B1E1000000005C11F");                       # ten digits that are not zeros
+    m_bad("8BF800");                                   # 364 em
+    m_bad("FC008B");
+    m_bad("8BFF");                                     # 255 is no operand in a DICT
+    # b, the y skew, on its own is enough to turn the matrix on
+    opts_reset();
+    o_fmtx = 1;
+    k_exp6(1, 0 - 3, 5, 0 - 4, 0, 0, 1, 0 - 3, 0, 0);
+    check(k_build() != 0, 1);
+    check(load(0), 2);
+    pt(1, 100, 250, 1);
+    # an operand the DICT ends inside, in each of its forms
+    m_cut("1C"); m_cut("1C00"); m_cut("1D"); m_cut("1D000000"); m_cut("F7"); m_cut("FB"); m_cut("1E"); m_cut("1E11");
+    # half an escape operator, though, says nothing, and the matrix is the default one
+    opts_reset();
+    o_fmtx = 2;
+    fm_hex("0C");
+    check(k_build() != 0, 1);
+    check(load(0), 2);
+    pt(1, 100, 200, 1);
+
+    # ── CID ──
+    var cs = tab_new();
+    var l0 = tab_new();
+    var l1 = tab_new();
+    var g = 0;
+    while (g < 4) {
+        cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_n(9); cs_n(0); cs_op(5); cs_op(14);
+        tab_add(cs);
+        g = g + 1;
+    }
+    cs_reset(); cs_op(11); tab_add(l0); tab_add(l1);
+    m_cid(cs, l0, l1, 3, 11);
+    m_cid(cs, l0, l1, 10, 5);
+
+    # ── charsets: A and B (SIDs 34 and 35) under a seac, glyphs 1 and 2 of 4 ──
+    var mode = 10;
+    while (mode <= 12) {
+        check(seac_load(mode, 65, 66, 0, 0), 4);
+        var w = 2;
+        if (mode == 11) { w = 3; }
+        if (mode == 12) { w = 4; }
+        # cut from the end: glyph 3's entry is never asked for, glyph 2's and the format byte are
+        var c = 1;
+        while (c <= w * 3 + 1) {
+            put_u32(FB, 88, g_cff_len - c);
+            m_reopen();
+            check(load(1), 2);
+            if (c <= w) { check(load(3), 4); } else { empty(3); }
+            c = c + 1;
+        }
+        put_u32(FB, 88, g_cff_len);
+        store8(FB + g_font_len - w * 3 - 1, 3);        # a format there is not
+        m_reopen();
+        empty(3);
+        check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+        mode = mode + 1;
+    }
+    check(seac_load(13, 65, 66, 0, 0), 4);
+    check(rekha_cff_sid_to_gid(g_f, 0), 0 - 1);
+    check(rekha_cff_sid_to_gid(g_f, 36), 3);
+    check(rekha_cff_sid_to_gid(g_f, 37), 0 - 1);
+    put_u16(FB, g_font_len - 3, 31);                   # one range, 31 and 255 more: SID 34 would be glyph 4
+    store8(FB + g_font_len - 1, 255);
+    m_reopen();
+    check(rekha_cff_sid_to_gid(g_f, 33), 3);
+    check(rekha_cff_sid_to_gid(g_f, 34), 0 - 1);
+    empty(3);
+    put_u32(FB, g_q_cset + 1, 0 - 5);                  # before the table, and past it
+    m_reopen();
+    check(load(1), 2);
+    empty(3);
+    put_u32(FB, g_q_cset + 1, 0x7FFFFFF0);
+    m_reopen();
+    check(load(1), 2);
+    empty(3);
+    # ISOAdobe has 228 names, whatever the font has
+    check(seac_load(0, 65, 66, 0, 0), 0);
+    store64(g_f + 232, 1000);
+    check(rekha_cff_sid_to_gid(g_f, 228), 228);
+    check(rekha_cff_sid_to_gid(g_f, 229), 0 - 1);
+
+    # ── charstrings ──
+    g_seac_fx = 4;                                     # a component that never ends
+    check(seac_load(10, 65, 66, 0, 0), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    g_seac_fx = 0;
+    cs = tab_new();
+    var extra = 0;
+    while (extra < 2) {                                # 96 stems under a hintmask, and 97
+        cs_reset();
+        var h = 0;
+        while (h < 4) {
+            var a = 0;
+            while (a < 48) { cs_n(1); a = a + 1; }
+            cs_op(1);
+            h = h + 1;
+        }
+        if (extra == 1) { cs_n(1); cs_n(1); cs_op(3); }
+        cs_op(19);
+        h = 0;
+        while (h < 12 + extra) { cs_b(255); h = h + 1; }
+        cs_n(0); cs_n(0); cs_op(21); cs_n(7); cs_n(0); cs_op(5); cs_op(14);
+        tab_add(cs);
+        extra = extra + 1;
+    }
+    cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_b(247); tab_add(cs);   # half of a two-byte number
+    opts_reset();
+    build(cs, tab_new(), tab_new(), 0);
+    m_reopen();
+    check(load(0), 2);
+    pt(1, 7, 0, 1);
+    empty(1);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    empty(2);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    return 0;
+}
+
 fn main(): i64 {
     alloc_init();
     FB = alloc(FB_CAP + GUARD);
@@ -1963,8 +2279,9 @@ fn main(): i64 {
     t_scaled();
     t_fontmatrix();
     t_audit112();
+    t_edges();
     if (g_fails == 0) {
-        var ok = "cff_test: PASS (Type 2 ops, refusals, CID, resolve, cubic, seac, guard, upem, FontMatrix; ";
+        var ok = "cff_test: PASS (Type 2 ops, refusals, CID, resolve, cubic, seac, guard, upem, FontMatrix, edges; ";
         syscall(1, 1, ok, strlen(ok));
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
