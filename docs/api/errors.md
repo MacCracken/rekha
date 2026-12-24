@@ -45,7 +45,7 @@ fn rekha_font_error(font): i64
 
 Answers the RekhaErrCode for why `font`'s LAST public call refused, or REKHA_OK (0) when it did not; a 0 handle answers REKHA_OK. ⛔ Not a success test: test the call's sentinel first and ask second. Every public call that can set it clears it on entry, but a reader that cannot refuse (rekha_units_per_em, rekha_glyph_count) does not clear, so ask immediately after the sentinel. ⚠ One handle, one thread: readers write these two slots, so share the font BYTES and open a handle per thread.
 
-<!-- src/sfnt.cyr:514 -->
+<!-- src/sfnt.cyr:515 -->
 
 ### `rekha_font_error_detail(font)`
 
@@ -55,7 +55,7 @@ fn rekha_font_error_detail(font): i64
 
 Answers a short static cstring naming WHERE the last refusal was (a table tag such as "hmtx", a field such as "glyph id", "loca order") or 0 when there is none or the handle is 0. ⛔ Never allocated and never owned by the caller: a literal in the bundle, valid for the life of the program.
 
-<!-- src/sfnt.cyr:522 -->
+<!-- src/sfnt.cyr:523 -->
 
 ### `rekha_font_error_clear(font)`
 
@@ -65,4 +65,4 @@ fn rekha_font_error_clear(font): i64
 
 Resets `font`'s error slot to REKHA_OK and its detail to 0; returns 0 (also for a 0 handle). Rarely needed because every public call that can set the code clears it on entry.
 
-<!-- src/sfnt.cyr:528 -->
+<!-- src/sfnt.cyr:529 -->

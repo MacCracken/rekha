@@ -38,8 +38,8 @@
 #      maxp >= 6 B, hhea >= 36 B. A shorter table is cached as absent — rekha_font_open.
 #   4. Variable arrays are bounded by their OWN table's declared extent, never merely by `len`:
 #      hmtx metrics by hmtx_len, loca entries by loca_len, glyph spans by glyf_len, cmap records /
-#      the chosen subtable's header and arrays (formats 0 / 4 / 6 / 12 / 13), the format-4
-#      glyphIdArray index and the format-14 selector records and lists by the cmap extent.
+#      the chosen subtable's header and arrays (every format src/cmap.cyr reads), the format-4 and
+#      format-2 glyphIdArray index and the format-14 selector records and lists by the cmap extent.
 # ⚠ The glyph bytes inside a span are glyf.cyr's to bound; this file hands out only spans that
 # lie inside glyf.
 
@@ -132,9 +132,10 @@ fn rekha_rd_i8(buf, off): i64 {
 #   +144 cmap_sub    (i64 — absolute offset of the chosen subtable, its header and arrays validated
 #                     inside the cmap extent; 0 = none usable)
 #   +152 cmap_n      (i64 — its entry count: format 4 segCountX2 (>= 2), format 6 entryCount,
-#                     format 12/13 numGroups, format 0 256; 0 when cmap_sub is 0)
-#   +160 cmap_first  (i64 — format 6 firstCode; 0 otherwise)
-#   +168 cmap_kind   (i64 — the subtable format (0 / 4 / 6 / 12 / 13), + 0x20000 for a format 4 whose
+#                     format 8/12/13 numGroups, format 10 numChars, format 2 its sub-headers, format 0
+#                     256; 0 when cmap_sub is 0)
+#   +160 cmap_first  (i64 — format 6 firstCode, format 10 startCharCode; 0 otherwise)
+#   +168 cmap_kind   (i64 — the subtable format (0/2/4/6/8/10/12/13), + 0x20000 for a format 4 whose
 #                     segments are UNSORTED (FreeType's linear lookup, 1.1.2), + 0x10000 when it came from a
 #                     (3,0) SYMBOL record, whose lookups also try U+F000 + cp; 0 when cmap_sub is 0)
 #   ---- CFF (cff.cyr) — all 0 unless sfntVersion is 'OTTO' and the 'CFF ' table resolves ----

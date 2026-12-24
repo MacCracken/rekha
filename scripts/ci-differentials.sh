@@ -9,7 +9,7 @@
 #     python3 -m pip install --require-hashes -r scripts/requirements-differentials.txt
 # PYTHON names another interpreter, a virtual environment's for one.
 #
-#   built    fonts the scripts build themselves, against fontTools
+#   built    fonts the scripts build themselves, against fontTools, and FreeType for cmap-formats
 #   hinting  the committed vectors regenerated from FreeType and compared byte for byte, and every glyph of
 #            the embedded face at ten sizes
 #   corpus   the pinned fonts: characters, outlines, hinting, WOFF2, kerning; variation sequences, there
@@ -74,6 +74,7 @@ check cff2-blend "$python" scripts/cff2_wide_diff.py
 check cff-fontmatrix "$python" scripts/cff_fontmatrix_diff.py
 check cff-stdenc "$python" scripts/cff_stdenc.py verify
 check metrics-var "$python" scripts/metrics_var_diff.py
+check cmap-formats "$python" scripts/cmap_fmt_diff.py
 
 group=hinting
 check hint-unit-vectors regenerate hint_unit_vectors.py programs/hint_unit_vectors.cyr

@@ -1,8 +1,8 @@
 # rekha — Roadmap
 
-> **Status:** stable — **1.2.2** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
-> promised for 1.x. Open filings: **none**. **Next: 1.2.3, `cmap` formats 2, 8 and
-> 10.** Every item of work has a release below. | **Last updated:** 2026-12-24
+> **Status:** stable — **1.2.3** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
+> promised for 1.x. Open filings: **none**. **Next: 1.2.4, the last CFF refusals about missing
+> data.** Every item of work has a release below. | **Last updated:** 2026-12-24
 >
 > This file is the **forward ladder**: **▶ Next**, then **▶ Scheduled**, every release pinned.
 > Shipped history lives in [`CHANGELOG.md`](../../CHANGELOG.md), with the measurement each claim
@@ -43,7 +43,7 @@ stability promise in [`docs/api/README.md`](../api/README.md):
 
 ---
 
-## ▶ Next — 1.2.3, `cmap` formats 2, 8 and 10 (patch)
+## ▶ Next — 1.2.4, the last CFF refusals about missing data (patch)
 
 The first slot of the ladder below.
 
@@ -52,12 +52,6 @@ The first slot of the ladder below.
 ## ▶ Scheduled — the 1.x ladder
 
 ### 1.2.x — the formats still refused or skipped
-
-#### 1.2.3 — `cmap` formats 2, 8 and 10 (patch)
-
-- Candidates ranked **below every current one** (`src/cmap.cyr`, the candidate validator), so no
-  font's chosen subtable moves. A font carrying only one maps nothing today. Format 2 is legacy CJK
-  multi-byte; 8 and 10 are near-extinct.
 
 #### 1.2.4 — the last CFF refusals about missing data (patch)
 
@@ -72,7 +66,7 @@ The first slot of the ladder below.
   rare and is not read"*). A font with
   one beside a format 0 kerns from the format 0 today; none of the 16 host `kern` fonts needed it.
 
-1.2.3 – 1.2.5 each turn a refusal or a skip into the font's own answer — fixes, measured against the
+1.2.4 and 1.2.5 each turn a refusal or a skip into the font's own answer — fixes, measured against the
 font's tables (fontTools) and against FreeType, in patches.
 
 ### 1.3.x — what a composite and a variable font mean for metrics
@@ -236,6 +230,8 @@ docs/development/roadmap.md"* point here. `src/hint.cyr` unless another file is 
 | `GETINFO`'s answers are fixed: version 35, no ClearType, not rotated, not stretched, grayscale — 0 inside `fpgm`, as FreeType has it | `rekha_hint_op_getinfo` `:2080` | → **1.5.0** |
 | A face with **no `hhea` or `hmtx`** opens, and its unhinted outlines stay where their records put them; the hinted loader takes the missing bearing as 0. FreeType does not open such a face, and HarfBuzz takes it as 0 | `rekha_glyf_origin`, `src/glyf.cyr`; `rekha_hint_hmetrics`, `src/hint.cyr` | kept — no reference to follow |
 | A last `kern` subtable too long for its u16 length is read **whole**, as HarfBuzz and fontTools read it, where FreeType reads the pairs the declared length covers — 9,807 of PT Serif Italic's 20,730 — and answers 0 for the rest | `rekha_kern_table_pair`, `src/kern.cyr` | kept (1.2.2) |
+| `cmap` formats 2, 8 and 10 are read **only in a font with no usable map of another format**, where FreeType takes the last Unicode record, (3,10) and (0,4) first, whatever its format; and a table of them with no entry is no map, where FreeType keeps it | `rekha_cmap_resolve`, `rekha_cmap_pick`, `src/cmap.cyr` | kept (1.2.3) — no font seen carries one, and none that had a map may change |
+| `cmap` records under (0,5), other than format 14, and (2,1) are no Unicode map, where FreeType takes them; and a record of **offset 0** in a `cmap` of version 0 reads the header as a format 0 table, where FreeType skips it (formats 2, 8 and 10 skip it too) | `rekha_cmap_rank`, `rekha_cmap_pick`, `src/cmap.cyr` | kept — none of 2,174 host faces has any (1.2.3) |
 | A CFF contour that ends where it began keeps its closing point, which FreeType drops; a scaled component's half unit rounds up, where FreeType's rounds away from zero | `scripts/outline_diff.py`'s header, which checks both | kept — the drawn path is the same; ADR 0005 |
 | A `gvar` glyph offset array that runs **backwards** is refused — the table is not read — where FreeType raises the entry to the running maximum (ttgxvar.c:1901-1923) | `rekha_gvar_resolve`, `src/gvar.cyr:534` | kept — the `loca` rule above; no host face has one |
 | An `avar` map is applied without the spec's −1 / 0 / +1 anchors, as FreeType applies it; a fromCoordinate that does not increase leaves the coordinate **unmapped**, where FreeType divides by the difference | `rekha_var_avar`, `src/var.cyr:171` | kept (1.1.2 audit) |

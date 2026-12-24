@@ -9,7 +9,8 @@
 #
 #   cff     an 'OTTO' face: hint operators, every curve operator, local and global subroutines,
 #           all four flexes, seac, a width; legacy kern, name, post, OS/2
-#           (every seed's cmap: a format 4 map and, since 1.2.0, a format 14 table)
+#           (every seed's cmap has a format 14 table since 1.2.0, and the map is format 4, or in
+#           cff2, since 1.2.3, formats 10, 8 and 2: a mutant that breaks one falls to the next)
 #   cff2    a CFF2 variable face: blend, vsindex, subroutines, hint masks; fvar, avar, HVAR, MVAR
 #   gvar    a TrueType variable face: simple glyphs in every coordinate encoding, composites (offset,
 #           scale, 2x2, point matching, instructions), gvar (shared / private / all points,
@@ -311,6 +312,39 @@ fn tb_cmap(count): i64 {
     return mt_end();
 }
 
+# The same characters through formats 2, 8 and 10 (1.2.3), read only where no other map is: (0,3), (3,1)
+# and (3,10), so format 10 answers, then 8, then 2, which has U+4E00 -> 4 as well. Then format 14, its
+# one list the default 'A'..'B' under U+FE0E.
+fn tb_cmap_rare(count): i64 {
+    var c0 = mt_begin(MT_TAG_CMAP);
+    hw16(0); hw16(4);
+    hw16(0); hw16(3); hw32(36);
+    hw16(0); hw16(5); var puv = g_sbn; hw32(0);
+    hw16(3); hw16(1); var p8 = g_sbn; hw32(0);
+    hw16(3); hw16(10); var p10 = g_sbn; hw32(0);
+    hw16(2); hw16(536 + count * 2); hw16(0);             # format 2: two sub-headers, `count` + 1 ids
+    wn(0x4E * 2); hw16(8); wn((255 - 0x4E) * 2);
+    hw16(65); hw16(count); hw16(0); hw16(10);
+    hw16(0); hw16(1); hw16(1); hw16(2 + count * 2);
+    var k = 0;
+    while (k < count) { hw16(1 + k); k = k + 1; }
+    hw16(3);
+    wp32(p10, g_sbn - c0);
+    hw16(10); w16(0); hw32(20 + count * 2); w32(0); hw32(65); hw32(count);
+    k = 0;
+    while (k < count) { hw16(1 + k); k = k + 1; }
+    wp32(puv, g_sbn - c0);
+    hw16(14); hw32(29); hw32(1);
+    hw24(0xFE0E); hw32(21); hw32(0);
+    hw32(1); hw24(65); hw8(1);
+    wn(1);                                             # even again: hw16 and hw32 need no alignment
+    wp32(p8, g_sbn - c0);
+    hw16(8); w16(0); hw32(8220); w32(0);
+    wn(8192);
+    hw32(1); hw32(65); hw32(64 + count); hw32(1);
+    return mt_end();
+}
+
 fn tb_os2(): i64 {
     mt_begin(MT_TAG_OS2);
     w16(4); w16(500); w16(400); w16(5); w16(0);
@@ -606,7 +640,7 @@ fn seed_cff2(dst): i64 {
     tb_hhea(ng);
     tb_maxp05(ng);
     tb_hmtx(ng);
-    tb_cmap(5);
+    tb_cmap_rare(5);
     tb_os2();
     tb_fvar();
     tb_avar();
@@ -1822,6 +1856,23 @@ fn main(): i64 {
     var dcff = mt_draws(MT_SFNT, g_seed, lcff);
     mt_loop("cff", MT_SFNT, lcff, most);
     var l2 = seed_cff2(g_seed);
+    # the same rule for its three maps: a map no lookup reaches would be mutated for nothing
+    sd_alloc_set(0);
+    var want = 10;
+    while (want > 0) {
+        var fr = rekha_font_open(g_seed, l2);
+        var sub = rekha_cmap_subtable(fr);
+        check(rekha_rd_u16(g_seed, sub), want);
+        check(rekha_char_to_glyph(fr, 65), 1);
+        check(rekha_char_to_glyph(fr, 69), 5);
+        check(rekha_char_variant_to_glyph(fr, 66, 0xFE0E), 2);
+        put_u16(g_seed, sub, 99);                      # no such format: the next map answers
+        want = want - 2;
+        if (want == 6) { want = 2; }
+    }
+    l2 = seed_cff2(g_seed);
+    sd_alloc_set(&hb_hook);
+    hb_sentinel(g_which);
     mt_loop("cff2", MT_SFNT, l2, most);
     var ltt = seed_tt(sf);
     var dtt = mt_draws(MT_SFNT, sf, ltt);

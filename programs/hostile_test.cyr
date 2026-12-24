@@ -996,7 +996,7 @@ fn cmap_eof(len0, plat, enc, clen): i64 {
 }
 
 fn t_cmap_fmt(): i64 {
-    g_sec = "0.4.0 cmap formats at EOF";
+    g_sec = "cmap formats at EOF";
     fb_reset();
     fb_triangle();
     fb_triangle();
@@ -1048,6 +1048,52 @@ fn t_cmap_fmt(): i64 {
         len = cmap_eof(len0, 0, 3, 274 - k);
         store8(g_fb + s + 6 + 66, 1);
         store8(g_fb + s + 6 + 67, 2);
+        f = hb_corpus(g_fb, len);
+        check(rekha_char_to_glyph(f, 66), 1 - k);
+        check(rekha_char_to_glyph(f, 67), 2 - 2 * k);
+        k = k + 1;
+    }
+    # 1.2.3, read when no other map is. Format 10: 'B' .. 'C' -> 1 .. 2 (36 B cmap)
+    k = 0;
+    while (k < 2) {
+        len = cmap_eof(len0, 3, 10, 36 - k);
+        put_u16(g_fb, s, 10);
+        put_u32(g_fb, s + 4, 24 - k);
+        put_u32(g_fb, s + 12, 66);
+        put_u32(g_fb, s + 16, 2);
+        put_u16(g_fb, s + 20, 1);
+        if (k == 0) { put_u16(g_fb, s + 22, 2); }
+        f = hb_corpus(g_fb, len);
+        check(rekha_char_to_glyph(f, 66), 1 - k);
+        check(rekha_char_to_glyph(f, 67), 2 - 2 * k);
+        k = k + 1;
+    }
+    # format 8: 'B' .. 'C' -> 1 .. 2 (8,232 B cmap), its length field owning up to the cut
+    k = 0;
+    while (k < 2) {
+        len = cmap_eof(len0, 3, 10, 8232 - k);
+        put_u16(g_fb, s, 8);
+        put_u32(g_fb, s + 4, 8220 - k);
+        put_u32(g_fb, s + 8204, 1);
+        put_u32(g_fb, s + 8208, 66);
+        put_u32(g_fb, s + 8212, 67);
+        if (k == 0) { put_u32(g_fb, s + 8216, 1); }
+        f = hb_corpus(g_fb, len);
+        check(rekha_char_to_glyph(f, 66), 1 - k);
+        check(rekha_char_to_glyph(f, 67), 2 - 2 * k);
+        k = k + 1;
+    }
+    # format 2: 'B' .. 'C' -> 1 .. 2, one byte each (542 B cmap)
+    k = 0;
+    while (k < 2) {
+        len = cmap_eof(len0, 3, 1, 542 - k);
+        put_u16(g_fb, s, 2);
+        put_u16(g_fb, s + 2, 530 - k);
+        put_u16(g_fb, s + 518, 66);
+        put_u16(g_fb, s + 520, 2);
+        put_u16(g_fb, s + 524, 2);
+        put_u16(g_fb, s + 526, 1);
+        if (k == 0) { put_u16(g_fb, s + 528, 2); }
         f = hb_corpus(g_fb, len);
         check(rekha_char_to_glyph(f, 66), 1 - k);
         check(rekha_char_to_glyph(f, 67), 2 - 2 * k);

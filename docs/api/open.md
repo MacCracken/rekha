@@ -39,7 +39,7 @@ fn rekha_font_open(buf, len): i64
 
 Returns a RekhaFont handle, or 0 when buf is 0, len < 12, sfntVersion is not 0x00010000 / 'true' / 'OTTO', the table directory overruns len, or the allocation fails; no RekhaErrCode is surfaced (rekha_font_open_why is the twin that says why). A missing or malformed table NEVER fails the open: it is cached as absent and the reader that needs it returns 0. Allocates exactly one sd_alloc(REKHA_FONT_SIZE) = 832 B; the buffer is BORROWED and the cache is a snapshot, so mutating the bytes after open is unsupported; on a 'ttcf' collection it opens face 0 (tested at programs/ttc_test.cyr:192, undocumented in its own comment).
 
-<!-- src/sfnt.cyr:255 -->
+<!-- src/sfnt.cyr:256 -->
 
 ### `rekha_ttc_count(buf, len)`
 
@@ -49,7 +49,7 @@ fn rekha_ttc_count(buf, len): i64
 
 Answers the number of faces in a 'ttcf' collection, or 0 when buf is 0, len < 12, the file is not a collection, the count is 0 or past REKHA_TTC_MAXFONTS (1024), or the offset array does not fit (12 + nf * 4 > len). Reads the 12-byte header and allocates 0 B. ⚠ 0 means 'not a collection', not 'no font': a plain .ttf answers 0 and opens fine through rekha_font_open_index(buf, len, 0).
 
-<!-- src/sfnt.cyr:265 -->
+<!-- src/sfnt.cyr:266 -->
 
 ### `rekha_font_open_index_why(buf, len, index, err_out)`
 
@@ -59,7 +59,7 @@ fn rekha_font_open_index_why(buf, len, index, err_out): i64
 
 Opens face `index` of (buf, len) and writes a RekhaErrCode into the caller's i64 slot err_out (or 0 to ignore): REKHA_OK on success; REKHA_ERR_OTHER for buf 0, index < 0, index past the collection, or index != 0 on a non-collection; REKHA_ERR_TRUNCATED for len < 12, a face offset table or its directory past len; REKHA_ERR_BAD_SFNT for a collection whose count is 0 / offset array does not fit, or a face offset inside the TTC header; REKHA_ERR_UNSUPPORTED (not BAD_SFNT) for a version that is none of 0x00010000 / 'true' / 'OTTO' (a wOFF, a Type 1); REKHA_ERR_OOM when sd_alloc fails. Allocates one sd_alloc(REKHA_FONT_SIZE). ⛔ The open family cannot use rekha_font_error because there is no handle yet, which is why it takes a slot and stays reentrant.
 
-<!-- src/sfnt.cyr:303 -->
+<!-- src/sfnt.cyr:304 -->
 
 ### `rekha_font_open_index(buf, len, index)`
 
@@ -69,7 +69,7 @@ fn rekha_font_open_index(buf, len, index): i64
 
 Opens face `index` of (buf, len): a 'ttcf' collection carries several faces sharing table data, anything else is one face and only index 0 opens it. Returns a handle or 0 for the reasons rekha_font_open lists plus an index past the collection, a collection whose header or offset array does not fit, and a face offset inside the TTC header; no code surfaced (use rekha_font_open_index_why). ⛔ A member face's tables are addressed from the START OF THE FILE and two faces routinely share a table, so each face carries its own floor (+248) below which no table may start. Allocates one sd_alloc(REKHA_FONT_SIZE).
 
-<!-- src/sfnt.cyr:287 -->
+<!-- src/sfnt.cyr:288 -->
 
 ### `rekha_font_open_why(buf, len, err_out)`
 
@@ -79,7 +79,7 @@ fn rekha_font_open_why(buf, len, err_out): i64
 
 rekha_font_open with a reason: opens face 0 and writes REKHA_OK or the RekhaErrCode rekha_font_open_index_why lists (OTHER / TRUNCATED / BAD_SFNT / UNSUPPORTED / OOM) into err_out (i64 slot, or 0 to ignore). Returns the handle or 0; allocates one sd_alloc(REKHA_FONT_SIZE).
 
-<!-- src/sfnt.cyr:352 -->
+<!-- src/sfnt.cyr:353 -->
 
 ### `rekha_find_table_len(f, tag, len_out)`
 
@@ -89,7 +89,7 @@ fn rekha_find_table_len(f, tag, len_out): i64
 
 Answers the byte offset within the font data of the FIRST directory entry carrying `tag` (4 ASCII bytes packed big-endian into an i64, e.g. 'glyf' = 0x676C7966) and stores its declared length in the 8-byte cell len_out. Returns 0 with *len_out = 0 when the handle is 0, the tag is absent, or the entry breaks the extent rule: the table must start at or after this face's floor (+248: the end of the directory for a plain SFNT, the end of the TTC header and offset array for a collection member), end within the file (offset + length <= len), and not overlap the face's own offset table and directory. ⚠ The declared length may be 0. Does not touch rekha_font_error; 0 B of heap.
 
-<!-- src/sfnt.cyr:432 -->
+<!-- src/sfnt.cyr:433 -->
 
 ### `rekha_find_table(f, tag)`
 
@@ -99,7 +99,7 @@ fn rekha_find_table(f, tag): i64
 
 Offset-only rekha_find_table_len: the table's byte offset within the font data, or 0 when the handle is 0, the tag is absent, or its entry breaks the extent rule. One directory walk, 0 B of heap, and no rekha_font_error code.
 
-<!-- src/sfnt.cyr:465 -->
+<!-- src/sfnt.cyr:466 -->
 
 ### `rekha_units_per_em(font)`
 
@@ -109,7 +109,7 @@ fn rekha_units_per_em(font): i64
 
 Answers head.unitsPerEm (u16 at head+18), the design-unit em square a consumer scales by pixel_size / unitsPerEm. Returns 0 when the handle is 0 or head is absent / shorter than 54 B — or, since 1.1.2, when unitsPerEm is outside the spec's 16..16384: such a head is unusable (FreeType refuses the face), so pixel metrics answer 0 and glyph loads refuse REKHA_ERR_NO_TABLE "head". Cannot refuse and therefore does NOT clear or set rekha_font_error; 0 B of heap.
 
-<!-- src/sfnt.cyr:553 -->
+<!-- src/sfnt.cyr:554 -->
 
 ### `rekha_glyph_count(font)`
 
@@ -119,7 +119,7 @@ fn rekha_glyph_count(font): i64
 
 Answers maxp.numGlyphs (u16 at maxp+4), the count of glyph ids. Returns 0 when the handle is 0 or maxp is absent / shorter than 6 B. Cannot refuse and does NOT clear or set rekha_font_error; 0 B of heap.
 
-<!-- src/sfnt.cyr:570 -->
+<!-- src/sfnt.cyr:571 -->
 
 ### `rekha_woff_sfnt_size(buf, len)`
 

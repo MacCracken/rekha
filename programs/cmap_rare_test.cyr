@@ -1,0 +1,907 @@
+# programs/cmap_rare_test.cyr — RUN test for cmap formats 2, 8 and 10 (1.2.3), read only in a font with no
+# map of another format.
+#
+# ⭐ WHAT THIS PINS, format by format: exact mappings with both edges of every range, and each of
+# FreeType's refusals as a pass / fail pair one byte or one unit apart. Then what no comparison with
+# FreeType can say, because the choice is rekha's: a font with one of these BESIDE any map rekha read
+# through 1.2.2 answers from the old one, in both record orders. Then the walk budget to the entry, and
+# no read past the file: the font's last byte is the last of a mapped page, whole, cut, and with every
+# bit of the table flipped.
+# scripts/cmap_fmt_diff.py asks FreeType the same questions of thousands of random tables.
+#
+# Base font: head @96/54 (upem 1000) · maxp @150/6 · hhea @156/36 · hmtx @192/4 · cmap @CM, the last
+# table, so a cut buffer cuts it. Exit code = failed checks; each prints its number, group, got and want.
+
+include "programs/prelude.cyr"
+include "lib/mmap.cyr"                 # mmap_anon / cyr_munmap, for the guard page
+
+var g_fails = 0;
+var g_n = 0;
+var g_group = "";
+
+var BUF_LEN = 262144;
+var CM = 256;
+var S = 268;                           # the one-record cases' subtable: CM + 12
+
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    var m = "cmap_rare_test: check failed at #";
+    syscall(1, 2, m, strlen(m));
+    fmt_int_fd(2, g_n);
+    syscall(1, 2, " (", 2);
+    syscall(1, 2, g_group, strlen(g_group));
+    syscall(1, 2, ") got ", 6);
+    fmt_int_fd(2, got);
+    syscall(1, 2, " want ", 6);
+    fmt_int_fd(2, want);
+    syscall(1, 2, "\n", 1);
+    return 1;
+}
+
+fn p16(buf, off, v): i64 {
+    store8(buf + off, (v >> 8) & 255);
+    store8(buf + off + 1, v & 255);
+    return 0;
+}
+
+fn p32(buf, off, v): i64 {
+    p16(buf, off, (v >> 16) & 65535);
+    p16(buf, off + 2, v & 65535);
+    return 0;
+}
+
+fn dir_entry(buf, ent, tag, off, tlen): i64 {
+    p32(buf, ent, tag);
+    p32(buf, ent + 8, off);
+    p32(buf, ent + 12, tlen);
+    return 0;
+}
+
+# The base font, claiming `ng` glyphs, with a cmap of declared length `clen` and `ntab` records.
+fn base(buf, ng, clen, ntab): i64 {
+    memset(buf, 0, CM + clen + 16);
+    p32(buf, 0, 0x00010000);
+    p16(buf, 4, 5);
+    dir_entry(buf, 12, REKHA_TAG_HEAD, 96, 54);
+    dir_entry(buf, 28, REKHA_TAG_MAXP, 150, 6);
+    dir_entry(buf, 44, REKHA_TAG_HHEA, 156, 36);
+    dir_entry(buf, 60, REKHA_TAG_HMTX, 192, 4);
+    dir_entry(buf, 76, REKHA_TAG_CMAP, CM, clen);
+    p16(buf, 96 + 18, 1000);
+    p16(buf, 150 + 4, ng);
+    p16(buf, 156 + 34, 1);
+    p16(buf, 192, 600);
+    p16(buf, CM + 2, ntab);
+    return 0;
+}
+
+fn rec(buf, i, plat, enc, off): i64 {
+    var r = CM + 4 + i * 8;
+    p16(buf, r, plat);
+    p16(buf, r + 2, enc);
+    p32(buf, r + 4, off);
+    return 0;
+}
+
+fn opn(buf): i64 {
+    return rekha_font_open(buf, BUF_LEN);
+}
+
+# `cp` answers `gid`, with REKHA_OK.
+fn maps(f, cp, gid): i64 {
+    check(rekha_char_to_glyph(f, cp), gid);
+    check(rekha_font_error(f), REKHA_OK);
+    return 0;
+}
+
+# The font has no map at all, and says so.
+fn no_map(buf): i64 {
+    var f = opn(buf);
+    check(rekha_cmap_subtable(f), 0);
+    check(rekha_char_to_glyph(f, 65), 0);
+    check(rekha_font_error(f), REKHA_ERR_NO_TABLE);
+    return 0;
+}
+
+# ── the three tables ────────────────────────────────────────
+# Format 2 at absolute s, 616 bytes. High bytes 0x4E and 0x4F name sub-headers 1 and 2, 0x50 the empty
+# sub-header 3 whose offset leads nowhere, 0x51 sub-header 4, which has a count and offset 0; 0x52's key
+# is sub-header 1's plus 3, which reads as sub-header 1.
+#   0: 0x41..0x44 -> ids 0..3, delta 0       = 1, 2, 0, 65535
+#   1: 0x00..0x03 -> ids 0..3, delta 10      = 11, 12, 0, 9 (65535 + 10, modulo 65536)
+#   2: 0xFE..0xFF -> ids 4..5, delta -5      = 95, 96
+var F2_LEN = 570;                      # 518 + 5 * 8 + 6 * 2
+var F2_IDS = 558;
+
+fn f2_sub(buf, s, i, first, count, delta, ids): i64 {
+    var h = s + 518 + i * 8;
+    p16(buf, h, first);
+    p16(buf, h + 2, count);
+    p16(buf, h + 4, delta & 65535);
+    p16(buf, h + 6, ids - (518 + i * 8 + 6));
+    return 0;
+}
+
+fn f2(buf, s): i64 {
+    memset(buf + s, 0, F2_LEN);
+    p16(buf, s, 2);
+    p16(buf, s + 2, F2_LEN);
+    p16(buf, s + 6 + 0x4E * 2, 8);
+    p16(buf, s + 6 + 0x4F * 2, 16);
+    p16(buf, s + 6 + 0x50 * 2, 24);
+    p16(buf, s + 6 + 0x51 * 2, 32);
+    p16(buf, s + 6 + 0x52 * 2, 11);
+    f2_sub(buf, s, 0, 0x41, 4, 0, F2_IDS);
+    f2_sub(buf, s, 1, 0, 4, 10, F2_IDS);
+    f2_sub(buf, s, 2, 0xFE, 2, 0 - 5, F2_IDS + 8);
+    p16(buf, s + 518 + 24 + 6, 0xFFFF);
+    p16(buf, s + 518 + 32 + 2, 256);
+    p16(buf, s + F2_IDS, 1);
+    p16(buf, s + F2_IDS + 2, 2);
+    p16(buf, s + F2_IDS + 6, 65535);
+    p16(buf, s + F2_IDS + 8, 100);
+    p16(buf, s + F2_IDS + 10, 101);
+    return F2_LEN;
+}
+
+# Format 8 at absolute s for ng groups: the header, its bitmap all zero.
+fn f8_hdr(buf, s, ng): i64 {
+    memset(buf + s, 0, 8208 + ng * 12);
+    p16(buf, s, 8);
+    p32(buf, s + 4, 8208 + ng * 12);
+    p32(buf, s + 8204, ng);
+    return 8208 + ng * 12;
+}
+
+fn grp(buf, at, start, end, gid): i64 {
+    p32(buf, at, start);
+    p32(buf, at + 4, end);
+    p32(buf, at + 8, gid);
+    return 0;
+}
+
+# 0x41..0x43 -> 10..12, 0x44 -> 50, U+1F600..U+1F602 -> 20..22
+fn f8(buf, s): i64 {
+    var n = f8_hdr(buf, s, 3);
+    grp(buf, s + 8208, 0x41, 0x43, 10);
+    grp(buf, s + 8220, 0x44, 0x44, 50);
+    grp(buf, s + 8232, 0x1F600, 0x1F602, 20);
+    return n;
+}
+
+# Format 10 at absolute s: `n` characters from `first`, the k-th -> gbase + k.
+fn f10(buf, s, first, n, gbase): i64 {
+    p16(buf, s, 10);
+    p16(buf, s + 2, 0);
+    p32(buf, s + 4, 20 + n * 2);
+    p32(buf, s + 8, 0);
+    p32(buf, s + 12, first);
+    p32(buf, s + 16, n);
+    var i = 0;
+    while (i < n) {
+        p16(buf, s + 20 + i * 2, gbase + i);
+        i = i + 1;
+    }
+    return 20 + n * 2;
+}
+
+# ── A) FORMAT 2 ──────────────────────────────────────────
+fn one2(buf): i64 {
+    base(buf, 65535, 12 + F2_LEN, 1);
+    rec(buf, 0, 3, 1, 12);
+    f2(buf, S);
+    return 0;
+}
+
+fn t_f2(buf): i64 {
+    g_group = "A format 2";
+    one2(buf);
+    var f = opn(buf);
+    check(rekha_cmap_subtable(f), S);
+    maps(f, 0x41, 1);                               # one byte, sub-header 0
+    maps(f, 0x42, 2);
+    maps(f, 0x43, 0);                               # id 0 is no glyph
+    check(rekha_char_to_glyph(f, 0x44), 0);         # 65535, which no 65,535-glyph font has
+    check(rekha_font_error(f), REKHA_ERR_BAD_SFNT);
+    maps(f, 0x40, 0);                               # either side of firstCode + entryCount
+    maps(f, 0x45, 0);
+    maps(f, 0, 0);
+    maps(f, 0x4E00, 11);                            # two bytes, sub-header 1 over the same ids
+    maps(f, 0x4E01, 12);
+    maps(f, 0x4E02, 0);                             # ⚠ id 0 stays 0: idDelta is not added to it
+    maps(f, 0x4E03, 9);                             # 65535 + 10, modulo 65536
+    maps(f, 0x4E04, 0);
+    maps(f, 0x4EFF, 0);
+    maps(f, 0x4FFD, 0);
+    maps(f, 0x4FFE, 95);                            # a negative idDelta, and the last low byte there is
+    maps(f, 0x4FFF, 96);
+    maps(f, 0x5000, 0);                             # an empty sub-header, wherever its offset leads
+    maps(f, 0x5100, 0);                             # a count with offset 0: no glyphs,
+    maps(f, 0x5101, 0);                             # though the id 1 lies where 0 would lead
+    maps(f, 0x5200, 11);                            # a key that is no multiple of 8 is floored
+    maps(f, 0x5203, 9);
+    maps(f, 0x4E, 0);                               # a high byte is no character of its own
+    maps(f, 0x4F, 0);
+    maps(f, 0x4100, 0);                             # and 0x41, whose key is 0, is no high byte
+    maps(f, 0x4141, 0);
+    maps(f, 0x5300, 0);
+    p16(buf, S + 6 + 0x41 * 2, 3);                  # a key of 1..7 names sub-header 0 to a high byte,
+    f = opn(buf);
+    maps(f, 0x41, 0);                               # and still says 0x41 is not one byte: FreeType's reading
+    maps(f, 0x4141, 0);
+    maps(f, 0x42, 2);
+    one2(buf);                                      # a 16-bit table has nothing past U+FFFF: 0x100 for a
+    f2_sub(buf, S, 0, 8, 0x40, 0, F2_IDS);          # high byte would take this firstCode for its key,
+    p32(buf, 76 + 12, 12 + 700);                    # and sub-header 1 for U+10000
+    p16(buf, S + 2, 700);
+    f = opn(buf);
+    maps(f, 8, 1);
+    maps(f, 0x4E00, 11);
+    maps(f, 0x10000, 0);
+    one2(buf);
+    f2_sub(buf, S, 1, 0xFE, 4, 0, F2_IDS);          # past 0xFF: the low byte ends, not the row
+    f = opn(buf);
+    maps(f, 0x4EFE, 1);
+    maps(f, 0x4EFF, 2);
+    maps(f, 0x4F00, 0);
+    return 0;
+}
+
+fn t_f2_bad(buf): i64 {
+    g_group = "A2 format 2 refused";
+    one2(buf);                                      # each control passes, so each refusal is its own
+    check(rekha_char_to_glyph(opn(buf), 0x4FFF), 96);
+    p16(buf, S + 2, F2_LEN - 1);                    # the declared length cuts the last id
+    no_map(buf);
+    p16(buf, S + 2, F2_LEN + 1);                    # and passes the cmap's end
+    no_map(buf);
+    p32(buf, 76 + 12, 12 + F2_LEN + 1);             # which the cmap may cover
+    check(rekha_char_to_glyph(opn(buf), 0x4FFF), 96);
+    one2(buf);
+    p32(buf, 76 + 12, 12 + F2_LEN - 1);
+    no_map(buf);
+    one2(buf);
+    f2_sub(buf, S, 2, 0xFE, 3, 0, F2_IDS + 8);      # a count one past the ids
+    no_map(buf);
+    f2_sub(buf, S, 2, 0xFE, 2, 0, F2_IDS - 1);      # ids that start inside the sub-headers
+    no_map(buf);
+    f2_sub(buf, S, 2, 0xFE, 2, 0, F2_IDS);          # and right after them
+    check(rekha_char_to_glyph(opn(buf), 0x4FFF), 2);
+    # nothing but the header: 518 bytes name one sub-header, which takes eight more
+    base(buf, 1000, 12 + 518 + 8, 1);
+    rec(buf, 0, 3, 1, 12);
+    p16(buf, S, 2);
+    p16(buf, S + 2, 518);
+    no_map(buf);                                    # sound to FreeType, but not one glyph in it
+    one2(buf);
+    p16(buf, S + 2, 517);                           # a length that cuts the header itself
+    no_map(buf);
+    # a key that names a sub-header past the cmap's end: 5 fit with 12 bytes to spare, so 6 do and 7 do not
+    one2(buf);
+    p16(buf, S + 6 + 0x60 * 2, 5 * 8);
+    p16(buf, S + 518 + 5 * 8 + 2, 0);               # (the sixth, laid over the ids, is empty)
+    f2_sub(buf, S, 0, 0x41, 2, 0, F2_IDS + 8);
+    f2_sub(buf, S, 1, 0, 0, 0, F2_IDS);
+    f2_sub(buf, S, 2, 0, 0, 0, F2_IDS);
+    check(rekha_char_to_glyph(opn(buf), 0x42), 101);
+    f2_sub(buf, S, 0, 0x41, 0, 0, F2_IDS + 8);      # every sub-header empty: no map
+    no_map(buf);
+    f2_sub(buf, S, 0, 0x41, 2, 0, F2_IDS + 8);
+    p16(buf, S + 6 + 0x60 * 2, 6 * 8);
+    no_map(buf);
+    p16(buf, S + 6 + 0x60 * 2, 0xFFFF);
+    no_map(buf);
+    return 0;
+}
+
+# ── B) FORMAT 8 ──────────────────────────────────────────
+fn one8(buf): i64 {
+    base(buf, 65535, 12 + 8208 + 36, 1);
+    rec(buf, 0, 3, 10, 12);
+    f8(buf, S);
+    return 0;
+}
+
+fn t_f8(buf): i64 {
+    g_group = "B format 8";
+    one8(buf);
+    var f = opn(buf);
+    check(rekha_cmap_subtable(f), S);
+    maps(f, 0x40, 0);
+    maps(f, 0x41, 10);
+    maps(f, 0x43, 12);
+    maps(f, 0x44, 50);
+    maps(f, 0x45, 0);
+    maps(f, 0x1F5FF, 0);
+    maps(f, 0x1F600, 20);                           # a codepoint, not a pair of surrogates
+    maps(f, 0x1F602, 22);
+    maps(f, 0x1F603, 0);
+    memset(buf + S + 12, 0xFF, 8192);               # is32 changes no answer
+    f = opn(buf);
+    maps(f, 0x41, 10);
+    maps(f, 0x1F602, 22);
+    grp(buf, S + 8232, 0xD83DDE00, 0xD83DDE02, 20);   # a table that did pack surrogates
+    f = opn(buf);
+    maps(f, 0x1F600, 0);
+    maps(f, 0x44, 50);
+    grp(buf, S + 8232, 0x10FFFE, 0xFFFFFFFF, 65534);
+    f = opn(buf);
+    maps(f, 0x10FFFE, 65534);
+    check(rekha_char_to_glyph(f, 0x10FFFF), 0);
+    check(rekha_font_error(f), REKHA_ERR_BAD_SFNT);
+    g_group = "B2 format 8 refused";
+    one8(buf);
+    p32(buf, 76 + 12, 12 + 8208 + 35);              # the cmap cuts the last group
+    no_map(buf);
+    one8(buf);
+    p32(buf, S + 4, 8208 + 37);                     # the length passes the cmap's end
+    no_map(buf);
+    p32(buf, S + 4, 8207);                          # or does not hold the header
+    no_map(buf);
+    p32(buf, S + 4, 8208);                          # ⚠ the groups need only fit the cmap: FreeType's rule
+    check(rekha_char_to_glyph(opn(buf), 0x1F602), 22);
+    p32(buf, S + 4, 0xFFFFFFFF);
+    no_map(buf);
+    one8(buf);
+    p32(buf, S + 8204, 4);                          # a group past the cmap's end
+    no_map(buf);
+    p32(buf, S + 8204, 0xFFFFFFFF);
+    no_map(buf);
+    p32(buf, S + 8204, 0);                          # no group is no map
+    no_map(buf);
+    one8(buf);
+    grp(buf, S + 8220, 0x43, 0x44, 50);             # overlaps the first group
+    no_map(buf);
+    grp(buf, S + 8220, 0x44, 0x43, 50);             # ends before it starts
+    no_map(buf);
+    return 0;                                       # (a cmap that ends in a header: group G)
+}
+
+# ── C) FORMAT 10 ─────────────────────────────────────────
+fn one10(buf, first, n, gbase): i64 {
+    base(buf, 65535, 12 + 20 + n * 2, 1);
+    rec(buf, 0, 3, 10, 12);
+    f10(buf, S, first, n, gbase);
+    return opn(buf);
+}
+
+fn t_f10(buf): i64 {
+    g_group = "C format 10";
+    var f = one10(buf, 0x1F600, 5, 7);
+    check(rekha_cmap_subtable(f), S);
+    maps(f, 0x1F5FF, 0);
+    maps(f, 0x1F600, 7);
+    maps(f, 0x1F604, 11);
+    maps(f, 0x1F605, 0);
+    maps(f, 0xF600, 0);                             # all 32 bits of the first character count
+    maps(f, 0x41, 0);
+    f = one10(buf, 0, 1, 3);
+    maps(f, 0, 3);
+    maps(f, 1, 0);
+    f = one10(buf, 0x10FFFE, 5, 65533);             # past Unicode's end
+    maps(f, 0x10FFFE, 65533);
+    maps(f, 0x10FFFF, 65534);
+    check(rekha_char_to_glyph(f, 0x110000), 0);
+    f = one10(buf, 0x41, 2, 65534);
+    maps(f, 0x41, 65534);
+    check(rekha_char_to_glyph(f, 0x42), 0);         # 65535 >= numGlyphs
+    check(rekha_font_error(f), REKHA_ERR_BAD_SFNT);
+    f = one10(buf, 0xFFFFFFFE, 2, 7);               # nothing Unicode reaches, but a table all the same
+    maps(f, 0x10FFFF, 0);
+    maps(f, 0, 0);
+    g_group = "C2 format 10 refused";
+    one10(buf, 0x41, 4, 7);
+    p32(buf, S + 4, 27);                            # the length cuts the last id
+    no_map(buf);
+    p32(buf, S + 4, 29);                            # or passes the cmap's end
+    no_map(buf);
+    p32(buf, 76 + 12, 12 + 29);
+    check(rekha_char_to_glyph(opn(buf), 0x44), 10);
+    one10(buf, 0x41, 4, 7);
+    p32(buf, 76 + 12, 12 + 27);
+    no_map(buf);
+    one10(buf, 0x41, 4, 7);
+    p32(buf, S + 16, 5);                            # a count one past the ids
+    no_map(buf);
+    p32(buf, S + 16, 0xFFFFFFFF);
+    no_map(buf);
+    p32(buf, S + 16, 0x80000004);                   # whose doubled value wraps to 8 in 32 bits
+    no_map(buf);
+    p32(buf, S + 16, 0);                            # none
+    no_map(buf);
+    p32(buf, S + 16, 4);
+    check(rekha_char_to_glyph(opn(buf), 0x44), 10);
+    return 0;                                       # (a cmap that ends in a header: group G)
+}
+
+# ── D) ONLY WHEN NOTHING ELSE IS A MAP ──────────────────────────────
+# A map rekha read through 1.2.2 at absolute s, U+0042 -> 5 alone. Returns its length.
+fn common(buf, s, fmt): i64 {
+    p16(buf, s, fmt);
+    if (fmt == 0) {
+        store8(buf + s + 6 + 0x42, 5);
+        return 262;
+    }
+    if (fmt == 6) {
+        p16(buf, s + 6, 0x42);
+        p16(buf, s + 8, 1);
+        p16(buf, s + 10, 5);
+        return 12;
+    }
+    if (fmt == 4) {
+        p16(buf, s + 6, 4);
+        p16(buf, s + 14, 0x42);
+        p16(buf, s + 16, 0xFFFF);
+        p16(buf, s + 20, 0x42);
+        p16(buf, s + 22, 0xFFFF);
+        p16(buf, s + 24, (5 - 0x42) & 65535);
+        p16(buf, s + 26, 1);
+        return 32;
+    }
+    p32(buf, s + 12, 1);
+    grp(buf, s + 16, 0x42, 0x42, 5);
+    return 28;
+}
+
+# One of the three at absolute s, U+0042 -> 2 (format 2), 11 (8) or 8 (10). Returns its length.
+fn rare(buf, s, fmt): i64 {
+    if (fmt == 2) { return f2(buf, s); }
+    if (fmt == 8) { return f8(buf, s); }
+    return f10(buf, s, 0x41, 4, 7);
+}
+
+fn rare_gid(fmt): i64 {
+    if (fmt == 2) { return 2; }
+    if (fmt == 8) { return 11; }
+    return 8;
+}
+
+# The three formats, 0..2.
+fn nth(k): i64 {
+    if (k == 0) { return 2; }
+    if (k == 1) { return 8; }
+    return 10;
+}
+
+fn t_beside(buf): i64 {
+    g_group = "D beside another map";
+    var k = 0;
+    while (k < 3) {
+        var fmt = nth(k);
+        var c = 0;
+        while (c < 5) {
+            var cf = 0;
+            if (c == 1) { cf = 4; }
+            if (c == 2) { cf = 6; }
+            if (c == 3) { cf = 12; }
+            if (c == 4) { cf = 13; }
+            var order = 0;
+            while (order < 2) {
+                # the better record for the new format, the worst for the old: Unicode 1.0, then SYMBOL
+                var plat = 0;
+                while (plat < 4) {
+                    base(buf, 1000, 9000, 2);
+                    var n = rare(buf, CM + 20, fmt);
+                    rec(buf, order, 3, 10, 20);
+                    rec(buf, 1 - order, plat, 0, 20 + n);
+                    common(buf, CM + 20 + n, cf);
+                    var f = opn(buf);
+                    check(rekha_cmap_subtable(f), CM + 20 + n);
+                    maps(f, 0x42, 5);
+                    maps(f, 0x41, 0);               # ⚠ not a second try at what the old map lacks
+                    # and the old one broken: the new one is what there is
+                    rec(buf, 1 - order, plat, 0, 8999);
+                    f = opn(buf);
+                    check(rekha_cmap_subtable(f), CM + 20);
+                    maps(f, 0x42, rare_gid(fmt));
+                    plat = plat + 3;
+                }
+                order = order + 1;
+            }
+            c = c + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Two of the three, the first at +20 under (p0, e0) and the second under (p1, e1): the glyph of U+0042.
+fn pair(buf, a, p0, e0, b, p1, e1): i64 {
+    base(buf, 1000, 9000, 2);
+    var n = rare(buf, CM + 20, a);
+    rare(buf, CM + 20 + n, b);
+    rec(buf, 0, p0, e0, 20);
+    rec(buf, 1, p1, e1, 20 + n);
+    return rekha_char_to_glyph(opn(buf), 0x42);
+}
+
+fn t_rank(buf): i64 {
+    g_group = "D2 ranks among them";
+    check(pair(buf, 10, 3, 10, 2, 3, 1), 8);        # (3,10) over (3,1), either order
+    check(pair(buf, 2, 3, 1, 10, 3, 10), 8);
+    check(pair(buf, 2, 3, 10, 10, 0, 4), 2);        # (3,10) over (0,4)
+    check(pair(buf, 10, 0, 4, 2, 3, 10), 2);
+    check(pair(buf, 8, 3, 1, 2, 3, 1), 11);         # one record kind: 8 and 10 reach further than 2
+    check(pair(buf, 2, 3, 1, 8, 3, 1), 11);
+    check(pair(buf, 10, 0, 1, 2, 3, 1), 8);
+    check(pair(buf, 2, 3, 1, 10, 0, 1), 8);
+    check(pair(buf, 8, 3, 1, 10, 3, 1), 8);         # a tie: the later record
+    check(pair(buf, 10, 3, 1, 8, 3, 1), 11);
+    check(pair(buf, 2, 3, 0, 10, 0, 0), 8);         # SYMBOL last
+    check(pair(buf, 10, 0, 0, 2, 3, 0), 8);
+    var k = 0;
+    while (k < 3) {                                 # the records that are no Unicode map stay none
+        check(pair(buf, nth(k), 3, 3, nth(k), 3, 2), 0);
+        no_map(buf);
+        check(pair(buf, nth(k), 1, 0, nth(k), 0, 5), 0);
+        no_map(buf);
+        k = k + 1;
+    }
+    g_group = "D3 symbol";
+    base(buf, 1000, 12 + 28, 1);                    # (3,0): U+0042 retries at U+F042
+    rec(buf, 0, 3, 0, 12);
+    f10(buf, S, 0xF041, 4, 7);
+    var f = opn(buf);
+    maps(f, 0xF042, 8);
+    maps(f, 0x42, 8);
+    maps(f, 0x142, 0);
+    base(buf, 1000, 12 + F2_LEN, 1);
+    rec(buf, 0, 3, 0, 12);
+    f2(buf, S);
+    p16(buf, S + 6 + 0xF0 * 2, 16);
+    f = opn(buf);
+    maps(f, 0xFE, 95);                              # through U+F0FE: 0xFE alone is outside sub-header 0
+    maps(f, 0x41, 1);
+    return 0;
+}
+
+# ── D4) OFFSET 0 IS THE cmap's OWN HEADER ─────────────────────────────
+# ⛔ Its version is where a format would be, so a cmap of version 10, 8 or 2 would be read as a table of its
+# own records. FreeType skips such a record; the independent review of 1.2.3 found rekha did not.
+fn t_offset0(buf): i64 {
+    g_group = "D4 offset 0";
+    base(buf, 1000, 28, 1);
+    p16(buf, CM, 10);
+    rec(buf, 0, 0, 28, 0);                          # (0, 28): the two fields format 10 has its length in
+    p32(buf, CM + 12, 0x41);
+    p32(buf, CM + 16, 4);
+    p16(buf, CM + 20, 7);
+    p16(buf, CM + 22, 8);
+    no_map(buf);
+    memset(buf + CM + 28, 0, 28);                   # the control: the same bytes one table further on
+    memcpy(buf + CM + 28, buf + CM, 28);
+    p32(buf, 76 + 12, 56);
+    p32(buf, CM + 8, 28);
+    maps(opn(buf), 0x42, 8);
+    return 0;
+}
+
+# ── E) VARIATION SEQUENCES OVER ONE OF THEM ──────────────────────────
+fn t_uvs(buf): i64 {
+    g_group = "E format 14";
+    var k = 0;
+    while (k < 3) {
+        base(buf, 1000, 9000, 2);
+        var n = rare(buf, CM + 20, nth(k));
+        rec(buf, 0, 3, 10, 20);
+        rec(buf, 1, 0, 5, 20 + n);
+        var u = CM + 20 + n;                        # U+FE0E: default U+0042; no other list
+        p16(buf, u, 14);
+        p32(buf, u + 2, 29);
+        p32(buf, u + 6, 1);
+        p16(buf, u + 11, 0xFE0E);
+        p32(buf, u + 13, 21);
+        p32(buf, u + 21, 1);
+        p16(buf, u + 26, 0x42);
+        var f = opn(buf);
+        check(rekha_char_variant_to_glyph(f, 0x42, 0xFE0E), rare_gid(nth(k)));
+        check(rekha_font_error(f), REKHA_OK);
+        check(rekha_char_variant_to_glyph(f, 0x41, 0xFE0E), 0);
+        check(rekha_font_error(f), REKHA_OK);
+        p32(buf, u + 2, 0xFFFF);                    # malformed: refused, and the map stands
+        f = opn(buf);
+        check(rekha_char_variant_to_glyph(f, 0x42, 0xFE0E), 0);
+        check(rekha_font_error(f), REKHA_ERR_BAD_SFNT);
+        maps(f, 0x42, rare_gid(nth(k)));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# ── F) THE WALK IS BUDGETED ──────────────────────────────────
+# `k` records on one big table A, then one on B, a format 8 table of a single group and so a single
+# entry, which wins the tie if and only if the allowance, 1,048,576 + the cmap's length, still covers it
+# (cmap_fmt_test's group I). ⚠ The cmap is `clen` bytes, exactly what A and B cost, less `short`.
+var WALK = 1048576;
+
+# The records, B after A, and the font opened: the glyph of `cp`.
+fn walk(buf, k, alen, clen, cp): i64 {
+    var a = 4 + (k + 1) * 8;
+    check(clen >= a + alen + 8220, 1);              # both tables are inside it
+    var i = 0;
+    while (i < k) {
+        rec(buf, i, 3, 10, a);
+        i = i + 1;
+    }
+    rec(buf, k, 3, 10, a + alen);
+    var b = CM + a + alen;
+    f8_hdr(buf, b, 1);
+    grp(buf, b + 8208, cp, cp, 9);
+    return rekha_char_to_glyph(opn(buf), cp);
+}
+
+# A format 8 table of `ng` one-character groups at absolute s, U+0042 -> 5 and up.
+fn big8(buf, s, ng): i64 {
+    f8_hdr(buf, s, ng);
+    var i = 0;
+    while (i < ng) {
+        grp(buf, s + 8208 + i * 12, 0x42 + i * 2, 0x42 + i * 2, 5);
+        i = i + 1;
+    }
+    return 8208 + ng * 12;
+}
+
+fn t_walk(buf): i64 {
+    g_group = "F walk budget";
+    var short = 0;
+    while (short < 2) {
+        # format 8, by its groups: 255 x 4,400, and B's one
+        var clen = 255 * 4400 + 1 - WALK - short;
+        base(buf, 1000, clen, 256);
+        var alen = big8(buf, CM + 4 + 256 * 8, 4400);
+        check(walk(buf, 255, alen, clen, 0x42), 9 - 4 * short);
+        # format 2, by its 256 keys and 8,000 sub-headers: 136 x 8,256, and B's one
+        clen = 136 * 8256 + 1 - WALK - short;
+        base(buf, 1000, clen, 137);
+        var s = CM + 4 + 137 * 8;
+        alen = 518 + 8000 * 8 + 2;
+        p16(buf, s, 2);
+        p16(buf, s + 2, alen);
+        p16(buf, s + 6 + 0xFF * 2, 7999 * 8);
+        f2_sub(buf, s, 7999, 0x42, 1, 0, 518 + 8000 * 8);
+        p16(buf, s + 518 + 8000 * 8, 5);            # U+FF42 -> 5
+        check(walk(buf, 136, alen, clen, 0xFF42), 9 - 4 * short);
+        short = short + 1;
+    }
+    # ⭐ none of it is charged to a font with another map: 300 records that would run the allowance out,
+    # and the last names a format 12 table, whose one group is charged too
+    var ca = 4 + 301 * 8;
+    base(buf, 1000, 80000, 301);
+    var an = big8(buf, CM + ca, 4400);
+    grp(buf, CM + ca + 8208, 0x42, 0x42, 7);
+    var i = 0;
+    while (i < 300) {
+        rec(buf, i, 3, 10, ca);
+        i = i + 1;
+    }
+    rec(buf, 300, 3, 0, ca + an);
+    common(buf, CM + ca + an, 12);
+    maps(opn(buf), 0x42, 5);
+    # while the first walk's cost does count against the second: 300 records of 4,400 groups, broken at the
+    # last, leave nothing for a sound format 8
+    base(buf, 1000, 80000, 301);
+    var g = CM + ca;
+    p16(buf, g, 12);
+    p32(buf, g + 12, 4400);
+    i = 0;
+    while (i < 4400) {
+        grp(buf, g + 16 + i * 12, 0x42 + i * 2, 0x42 + i * 2, 5);
+        i = i + 1;
+    }
+    p32(buf, g + 16 + 4399 * 12, 0x7FFFFFFF);
+    i = 0;
+    while (i < 300) {
+        rec(buf, i, 3, 10, ca);
+        i = i + 1;
+    }
+    rec(buf, 300, 3, 10, ca + 60000);
+    f8(buf, CM + ca + 60000);
+    no_map(buf);
+    p32(buf, g + 12, 100);                          # 300 x 100 leave plenty
+    p32(buf, g + 16 + 99 * 12, 0x7FFFFFFF);
+    maps(opn(buf), 0x42, 11);
+    # ⚠ and a broken format 14 is charged once, by the first walk: 150 records of 4,400 selectors, 660,000
+    # entries, leave enough, where twice that would not
+    base(buf, 1000, 80000, 151);
+    p16(buf, g, 14);
+    p32(buf, g + 2, 10 + 4400 * 11);
+    p32(buf, g + 6, 4400);
+    i = 0;
+    while (i < 4399) {                              # the last selector is 0, out of order
+        p16(buf, g + 10 + i * 11 + 1, i + 1);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 150) {
+        rec(buf, i, 0, 5, ca);
+        i = i + 1;
+    }
+    rec(buf, 150, 3, 10, ca + 60000);
+    f8(buf, CM + ca + 60000);
+    var f = opn(buf);
+    maps(f, 0x42, 11);
+    check(rekha_char_variant_to_glyph(f, 0x42, 1), 0);
+    check(rekha_font_error(f), REKHA_ERR_BAD_SFNT);
+    return 0;
+}
+
+# ── G) A GUARD PAGE: no read past the file ───────────────────────────
+# The font's last byte is the last of a mapped page and the next page is unmapped: a read past it kills
+# the suite. (cmap_uvs_test's group H says why no answer can show such a read.)
+var MAPPED = 16384;
+var g_map = 0;
+
+fn ask(f): i64 {
+    var hi = 0x4D;
+    while (hi < 0x54) {
+        var lo = 0;
+        while (lo < 256) {
+            rekha_char_to_glyph(f, hi * 256 + lo);
+            lo = lo + 1;
+            if (lo == 5) { lo = 0xFD; }
+        }
+        hi = hi + 1;
+    }
+    var c = 0x3F;
+    while (c < 0x53) {
+        rekha_char_to_glyph(f, c);
+        rekha_char_to_glyph(f, 0x1F5C0 + c);
+        c = c + 1;
+    }
+    rekha_char_to_glyph(f, 0xFFFF);
+    rekha_char_to_glyph(f, 0x10FFFF);
+    return 0;
+}
+
+# The one-record font of format `fmt`, its cmap `clen` bytes, as the last bytes of the mapped pages.
+fn at_end(buf, fmt, clen): i64 {
+    base(buf, 1000, 12 + 8300, 1);
+    rec(buf, 0, 3, 10, 12);
+    rare(buf, S, fmt);
+    p32(buf, 76 + 12, clen);
+    var p = g_map + MAPPED - (CM + clen);
+    memcpy(p, buf, CM + clen);
+    return p;
+}
+
+fn t_guard(buf): i64 {
+    g_group = "G guard page";
+    g_map = mmap_anon(MAPPED + 4096);
+    check(g_map > 0, 1);
+    if (g_map <= 0) { return 0; }
+    check(cyr_munmap(g_map + MAPPED, 4096), 0);
+    var p = 0;
+    var f = 0;
+    var k = 0;
+    while (k < 3) {
+        var fmt = nth(k);
+        var tlen = rare(buf, S, fmt);
+        var whole = 12 + tlen;
+        # every cut, the table's own length left as it was and then set to what is there
+        var kept = 0;
+        var own = 0;
+        while (own < 2) {
+            var clen = 4;
+            while (clen <= whole) {
+                p = at_end(buf, fmt, clen);
+                if (own == 1 && clen >= 20) {
+                    if (fmt == 2) { p16(p, S + 2, clen - 12); } else { p32(p, S + 4, clen - 12); }
+                }
+                f = rekha_font_open(p, CM + clen);
+                ask(f);
+                if (rekha_cmap_subtable(f) != 0) { kept = kept + 1; }
+                clen = clen + 1;
+            }
+            own = own + 1;
+        }
+        check(kept, 2);                             # the whole table, both times, and no cut one
+        # every bit of the table flipped before the open, and every byte of it changed after: a mapped
+        # file can be, and sfnt.cyr promises wrong answers and no read outside the buffer
+        var q = 0;
+        var g = 0;
+        var i = 0;
+        while (i < tlen) {
+            if (fmt != 8 || i < 12 || i >= 8204) {  # is32 is never read
+                var bit = 0;
+                while (bit < 8) {
+                    q = at_end(buf, fmt, whole);
+                    store8(q + S + i, load8(q + S + i) ^ (1 << bit));
+                    ask(rekha_font_open(q, CM + whole));
+                    bit = bit + 1;
+                }
+                var v = 0;
+                while (v < 2) {
+                    q = at_end(buf, fmt, whole);
+                    g = rekha_font_open(q, CM + whole);
+                    store8(q + S + i, 0xFF * v);
+                    if (i + 1 < tlen) { store8(q + S + i + 1, 0xFF); }
+                    ask(g);
+                    v = v + 1;
+                }
+            }
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    # ⭐ format 2's own bounds, to the byte: a sub-header or an id that ends 0..8 bytes past the cmap. At
+    # open, five empty sub-headers and a cmap that ends in the last one;
+    base(buf, 1000, 12 + 557, 1);
+    rec(buf, 0, 3, 10, 12);
+    f2(buf, S);
+    memset(buf + S + 518, 0, 40);
+    p16(buf, S + 2, 557);
+    p = g_map + MAPPED - (CM + 12 + 557);
+    memcpy(p, buf, CM + 12 + 557);
+    check(rekha_cmap_subtable(rekha_font_open(p, CM + 12 + 557)), 0);
+    # and at lookup, 0..9 bytes after the table, a key and an offset stepped once the font is open.
+    var spare = 0;
+    while (spare < 10) {
+        p = at_end(buf, 2, 12 + F2_LEN + spare);
+        f = rekha_font_open(p, CM + 12 + F2_LEN + spare);
+        check(rekha_char_to_glyph(f, 0x4E00), 11);
+        var step = 0;
+        while (step < 2048) {
+            p16(p, S + 6 + 0x4E * 2, step);
+            rekha_char_to_glyph(f, 0x4E00);
+            rekha_char_to_glyph(f, 0x4E64);         # (ids 100 and 101 read as firstCode and entryCount)
+            step = step + 1;
+        }
+        p16(p, S + 6 + 0x4E * 2, 8);
+        step = 0;
+        while (step < 4096) {
+            p16(p, S + 518 + 8 + 6, step);
+            rekha_char_to_glyph(f, 0x4E00);
+            step = step + 1;
+        }
+        spare = spare + 1;
+    }
+    cyr_munmap(g_map, MAPPED);
+    return 0;
+}
+
+# ── H) COST: a lookup allocates nothing ───────────────────────────────
+fn t_alloc(buf): i64 {
+    g_group = "H alloc";
+    var k = 0;
+    while (k < 3) {
+        base(buf, 1000, 9000, 1);
+        rec(buf, 0, 3, 10, 20);
+        rare(buf, CM + 20, nth(k));
+        var f = opn(buf);
+        var was = alloc_used();
+        ask(f);
+        check(alloc_used() - was, 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    var buf = alloc(BUF_LEN);
+    memset(buf, 0, BUF_LEN);
+    t_f2(buf);
+    t_f2_bad(buf);
+    t_f8(buf);
+    t_f10(buf);
+    t_beside(buf);
+    t_rank(buf);
+    t_offset0(buf);
+    t_uvs(buf);
+    t_walk(buf);
+    t_alloc(buf);
+    t_guard(buf);
+    if (g_fails == 0) {
+        var ok = "cmap_rare_test: PASS (formats 2 / 8 / 10, refusals, selection, walk budget, guard page; ";
+        syscall(1, 1, ok, strlen(ok));
+        fmt_int(g_n);
+        syscall(1, 1, " checks)\n", 9);
+    }
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

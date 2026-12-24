@@ -5,6 +5,57 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.3] - 2026-12-24 — `cmap` formats 2, 8 and 10
+
+A font whose only character map is in one of these three formats drew `.notdef` for everything; now it is
+read. **No font that had a map changes**, and there is no surface change: `docs/api/surface.txt` is
+byte-identical to 1.2.2's.
+
+### Fixed
+
+- **`cmap` formats 2, 8 and 10 are read**, in a font with no usable map of another format, by FreeType's rules
+  (`ttcmap.c`), refusals included, under the records rekha already took for Unicode:
+  - format 2, one- and two-byte codes: a byte that starts two-byte codes is no character itself, so a table
+    that uses 0x4E for U+4E00..4EFF has no `N`;
+  - format 8, format 12's groups behind an 8 KB bitmap, which is not needed to map a character and not read;
+  - format 10, one array of glyph ids from any first character.
+- ⚠ They are looked for only when the font has no usable map of another format, so a font with both answers as
+  it did in 1.2.2. FreeType makes no such difference between formats: it takes the last Unicode record, (3,10)
+  and (0,4) first.
+- They count toward the limit on how much one open reads (1.2.0), format 2 by its keys and sub-headers.
+
+### Measured
+
+| against | over | asked | differ |
+|---|---|---|---|
+| FreeType 2.14.3 | 60 random tables of each format | 4,021,517 characters | **0** |
+| | 6,000 more, broken: 1,506 kept, 4,253 refused, 241 with no entry | 3,925,251 characters | **0** |
+| fontTools 4.69.1 | 30 format 2 tables | 1,966,170 characters | **0** |
+| HarfBuzz 15.2.0, by hand | the 60 format 10 tables | 37,847 characters | **0** |
+| rekha 1.2.2 | 2,173 installed and pinned font files | the whole map of each | **0** |
+
+- The tables are built by the script, because no font at hand carries one: 0 of 2,174 faces on the development
+  host.
+- ⚠ A table with no entry at all is no map here (`REKHA_ERR_NO_TABLE`); FreeType keeps it and answers 0.
+- In HarfBuzz's row an id the font has no glyph for counts as 0. HarfBuzz hands it back; FreeType and rekha
+  do not.
+- rekha 1.2.2's row asks every character to U+323AF and one in 37 above.
+
+### Tests
+
+- **`scripts/cmap_fmt_diff.py`**, new, the comparison with FreeType and fontTools above. It is the 17th check
+  of `scripts/ci-differentials.sh`.
+- **`programs/cmap_rare_test.cyr`**, new: 810 checks. Each refusal beside the case one byte or unit away that
+  passes; every pairing with the five formats read before, in both orders; the read limit to the entry; and
+  every cut and every flipped bit of each table with the next page of memory unmapped.
+- `hostile_test` has the three as the last bytes of a file, whole and cut. `mutate_test`'s CFF2 font now has
+  no other map, so its 1,000 mutants reach them.
+- 50 faults planted in the new code, all 50 caught.
+- An independent review of the finished code found one more disagreement with FreeType, fixed before release: a
+  record of offset 0 made the `cmap`'s own header read as a table. It also found four bounds and one budget
+  rule that no test held; each has one now.
+- 39 suites × DCE off and on: 80 runs with the smoke, all pass.
+
 ## [1.2.2] - 2026-12-24 — two answers no reference gives
 
 Two wrong answers fixed, both found by 1.2.1's comparisons. No surface change: `docs/api/surface.txt` is

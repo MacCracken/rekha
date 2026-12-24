@@ -6,6 +6,15 @@ cff2-blend: TOTAL: 550 points over 100 glyph instances, 550 identical, 0 mismatc
 cff-fontmatrix: 12 of 12 matrices agree
 cff-stdenc: the embedded table matches fontTools exactly: all 256 codes, 149 assigned
 metrics-var: 312 of 312 metric values identical
+cmap-formats: FreeType 2.14.3
+cmap-formats: sound  format 2    60 fonts, 3932340 questions,  59378 of them mapped: 59 kept by both, 0 refused by both, 1 with no entry: 0 mismatched
+cmap-formats:        30 of them read by fontTools too
+cmap-formats: sound  format 8    60 fonts,   51330 questions,  15524 of them mapped: 60 kept by both, 0 refused by both, 0 with no entry: 0 mismatched
+cmap-formats: sound  format 10   60 fonts,   37847 questions,  13827 of them mapped: 60 kept by both, 0 refused by both, 0 with no entry: 0 mismatched
+cmap-formats: broken format 2  2000 fonts, 2784679 questions,  65504 of them mapped: 548 kept by both, 1433 refused by both, 19 with no entry: 0 mismatched
+cmap-formats: broken format 8  2000 fonts,  651666 questions,  20785 of them mapped: 513 kept by both, 1408 refused by both, 79 with no entry: 0 mismatched
+cmap-formats: broken format 10 2000 fonts,  488906 questions,   9120 of them mapped: 445 kept by both, 1412 refused by both, 143 with no entry: 0 mismatched
+cmap-formats: cmap_fmt_diff: PASS
 hint-unit-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 39 fonts, 167 programs (33 composite rows), 9208 lines, 699812 bytes (cap 900000), lint --strict and fmt clean
 hint-unit-vectors: programs/hint_unit_vectors.cyr is what the reference answers
 hint-glyph-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 31 glyphs, 233 rows, 5372 points, 4545 lines, lint --strict and fmt clean
