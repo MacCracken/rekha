@@ -24,13 +24,13 @@ back by FreeType and refused by rekha. A second, rekha's allowance on how many l
 reads (src/cmap.cyr), needs a million entries: no font here comes near it, programs/cmap_uvs_test.cyr
 pins it to the entry, and a font that met it would be reported below as a mismatch.
 
-⛔ The installed set is a DEV-HOST DIFFERENTIAL, like scripts/kern_diff.py: it reads this machine's
-fonts. The other two are seeded and reproducible anywhere.
+⛔ With no argument the installed set is a DEV-HOST DIFFERENTIAL: it reads this machine's fonts. The other
+two are seeded and reproducible anywhere, and .github/workflows/differentials.yml (1.2.1) runs all three,
+the first over the pinned fonts of scripts/corpus.txt.
 
 ⛔ Builds a throwaway Cyrius program under build/ (gitignored). Run from the repo root.
 """
 import ctypes
-import ctypes.util
 import hashlib
 import io
 import os
@@ -40,6 +40,9 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ftlib  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(REPO, "build")
@@ -114,7 +117,7 @@ def find(args):
         if os.path.isfile(a):
             paths.append(os.path.abspath(a))
             continue
-        for d, _, names in os.walk(a):
+        for d, _, names in os.walk(os.path.abspath(a)):
             paths += [os.path.join(d, n) for n in names if n.lower().endswith((".ttf", ".otf"))]
     seen = {}
     for p in sorted(set(paths)):
@@ -145,10 +148,7 @@ class FreeType:
     """The three calls this needs, through ctypes."""
 
     def __init__(self):
-        name = ctypes.util.find_library("freetype")
-        if not name:
-            sys.exit("uvs_diff: no libfreetype on this machine")
-        self.l = ctypes.CDLL(name)
+        self.l = ctypes.CDLL(ftlib.path())
         self.lib = ctypes.c_void_p()
         if self.l.FT_Init_FreeType(ctypes.byref(self.lib)):
             sys.exit("uvs_diff: FT_Init_FreeType failed")

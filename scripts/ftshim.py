@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ftshim — the installed libfreetype, through ctypes, pinned to the classic interpreter (rekha 0.8.1 and up).
+"""ftshim — libfreetype 2.14.x, through ctypes, pinned to the classic interpreter (rekha 0.8.1 and up).
 
 ⛔ THIS IS THE ONE WAY rekha's hinting suite reaches an interpreter it did not write. Every other
 hinting oracle in scripts/ re-derives its numbers in Python from the same spec rekha read; this
@@ -17,10 +17,11 @@ Three things are fixed here so no caller can get them wrong:
   * FT_LOAD_NO_AUTOHINT on every load, because a font whose `fpgm`/`prep`/glyph programs are
     tiny (the synthetic unit-vector font is) trips FreeType's "this font is not really hinted"
     heuristic and gets autohinted instead — silently, with rc 0 and different points;
-  * the version. rekha's reference is FreeType 2.14.x: 2.13.2 (what CI's Ubuntu ships) differs
+  * the version. rekha's reference is FreeType 2.14.x: 2.13.2 (what Ubuntu 24.04 ships) differs
     in the move arithmetic, the ODD/EVEN test, the stack margin and DELTAP's pop discipline, so
     a table generated against it would pin the wrong numbers. Any other major.minor refuses to
-    run rather than produce a plausible-looking table.
+    run rather than produce a plausible-looking table. `bash scripts/ci-build-freetype.sh` builds
+    2.14.3 under build/ on any host, and scripts/ftlib.py finds it there (1.2.1).
 
 No freetype-py, no fontTools: the struct layouts below are FreeType's public ABI (ftimage.h,
 freetype.h), stable since 2.x, and were probed against the 2.14.3 on this host.
@@ -48,9 +49,11 @@ scripts/hint_unit_vectors.py hints ONE glyph per fresh face, and scripts/hint_gl
 walks the ppems glyph by glyph, so consecutive loads there never share a size.
 """
 import ctypes
-import ctypes.util
 import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ftlib  # noqa: E402
 
 # Before the library is loaded: FreeType reads this at FT_Init_FreeType.
 os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
@@ -212,7 +215,7 @@ class Face(object):
 
 
 def _bind():
-    path = ctypes.util.find_library("freetype") or "libfreetype.so.6"
+    path = ftlib.path()
     lib = ctypes.CDLL(path)
     P = ctypes.POINTER
     lib.FT_Init_FreeType.argtypes = [P(FT_Library)]
@@ -225,6 +228,10 @@ def _bind():
     lib.FT_Load_Glyph.argtypes = [FT_Face, ctypes.c_uint, ctypes.c_int32]
     lib.FT_Get_Char_Index.argtypes = [FT_Face, ctypes.c_ulong]
     lib.FT_Get_Char_Index.restype = ctypes.c_uint
+    lib.FT_Get_First_Char.argtypes = [FT_Face, P(ctypes.c_uint)]
+    lib.FT_Get_First_Char.restype = ctypes.c_ulong
+    lib.FT_Get_Next_Char.argtypes = [FT_Face, ctypes.c_ulong, P(ctypes.c_uint)]
+    lib.FT_Get_Next_Char.restype = ctypes.c_ulong
     return path, lib
 
 
@@ -241,7 +248,8 @@ def _init():
         sys.exit(
             "ftshim: %s is FreeType %d.%d.%d; rekha's reference is FreeType %d.%d.x and the "
             "move arithmetic, ODD/EVEN, the stack margin and DELTAP's pops differ across versions, "
-            "so this oracle refuses to generate numbers against anything else." % ((_PATH,) + v + REFERENCE)
+            "so this oracle refuses to generate numbers against anything else.\n"
+            "Build the reference: bash scripts/ci-build-freetype.sh" % ((_PATH,) + v + REFERENCE)
         )
     # After the load: the property is per library handle, the environment was for FT_Init.
     want = ctypes.c_uint(INTERPRETER_VERSION)
@@ -334,6 +342,33 @@ def hinted(face, ppem, gid, hint=True, pedantic=False):
 def contours(face, ppem, gid):
     """The contour end indices of glyph `gid` (they do not change under hinting)."""
     return load_glyph(face, ppem, gid, FT_LOAD_NO_HINTING)[2]
+
+
+def design_outline(face, gid):
+    """Glyph `gid` in font units, no size and no program: (points, tags, contour ends, advance), the
+    first three as the slot's own bytes — FT_Vector pairs, one tag each, one 16-bit index each."""
+    rc = _LIB.FT_Load_Glyph(face.handle, gid, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP)
+    if rc:
+        raise FTError("FT_Load_Glyph(gid %d, NO_SCALE)" % gid, rc)
+    slot = ctypes.cast(face.rec.glyph, ctypes.POINTER(FT_GlyphSlotRec)).contents
+    o = slot.outline
+    n, c = o.n_points & 0xFFFF, o.n_contours & 0xFFFF
+    return (
+        ctypes.string_at(o.points, n * ctypes.sizeof(FT_Vector)) if n else b"",
+        ctypes.string_at(o.tags, n) if n else b"",
+        ctypes.string_at(o.contours, c * 2) if c else b"",
+        slot.metrics.horiAdvance,
+    )
+
+
+def characters(face):
+    """[(codepoint, gid)] of the charmap FreeType selects by itself, in order; [] when it has none."""
+    out, gid = [], ctypes.c_uint()
+    cp = _LIB.FT_Get_First_Char(face.handle, ctypes.byref(gid))
+    while gid.value:
+        out.append((cp, gid.value))
+        cp = _LIB.FT_Get_Next_Char(face.handle, cp, ctypes.byref(gid))
+    return out
 
 
 def is_composite(face, gid):

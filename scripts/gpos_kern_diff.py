@@ -14,8 +14,9 @@ implementation of the byte-level parse. That is the half this settles. It does n
 lookups a `(left, right)` query should consult, so the feature-union / dedup / accumulate /
 first-subtable-wins rule is rekha's, and this script models it.
 
-⛔ A DEV-HOST DIFFERENTIAL, like scripts/kern_diff.py and rekha's CFF and WOFF2 sweeps: it reads
-the machine's installed fonts, which are not in this repo. Run it and record the counts.
+⛔ WITH NO ARGUMENT IT IS A DEV-HOST DIFFERENTIAL: it reads the machine's installed fonts, which are
+not in this repo; run it and record the counts. Over the pinned fonts of scripts/corpus.txt it is a
+standing check, in .github/workflows/differentials.yml (1.2.1).
 
 ⛔ Compiles and runs a throwaway Cyrius program under build/ (gitignored). Run from the repo root.
 """

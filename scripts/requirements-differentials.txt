@@ -1,0 +1,15 @@
+# The Python the reference comparisons need (1.2.1), for pip --require-hashes: fontTools, and brotli for
+# scripts/woff2_diff.py. rekha itself depends on neither. Installed by scripts/ci-differentials.sh's
+# callers, never by a build. The hashes are PyPI's for these versions: the pure-Python fontTools wheel, and
+# the x86_64 Linux wheels of CPython 3.12 - 3.15.
+fonttools==4.69.1 \
+    --hash=sha256:b5d90b9fac1989a85661c3e4b2a9d482f98b62b7fdc817178f117a26e7329118 \
+    --hash=sha256:845682da756e7d04f194778a9bdde667f34ab12da9d51068fbc752043d125150 \
+    --hash=sha256:b8049f31d648732458a4b1c7b2e68b5ce90c7f033961990bf3dbfecfe688343c \
+    --hash=sha256:f3e90a720ea5dcfb26fe604aba49250a174620b3fc08d7c0350e6fa999e7d5df \
+    --hash=sha256:20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835
+brotli==1.2.1 \
+    --hash=sha256:4b9dd0173ca5e01d1eb307d3c184fe8c09bdc168ede560889b1018d216d38c61 \
+    --hash=sha256:264fd5b200f6f6170cb551a4b9fcaabf8aa846ddaefe72db4d5f49f9d3743df9 \
+    --hash=sha256:a998857af4fcd19920bdf5f30f0f1a23f38472a703d33e49168cd4fd32438377 \
+    --hash=sha256:f00ff4b56caf151365c77988eb85a4a71eb26fe63047d4084d5614e06d65e3cf

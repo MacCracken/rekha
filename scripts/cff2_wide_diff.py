@@ -14,9 +14,8 @@ when the operator runs, which is what rekha's 48-entry argument stack could not 
 the CFF2 chapter specifies 513. Measured at the 0.4.12 ceiling, 60 of the 100 glyph instances below
 came back EMPTY, the default location included.
 
-⚠ NOT A CI GATE. fontTools is not a dependency of this repo, exactly as with
-`scripts/cff_stdenc.py verify`. Unlike rekha's other differentials this one needs no font corpus —
-it builds its own input — so it is committed and anyone with fontTools can re-run it.
+⚠ RUN BY .github/workflows/differentials.yml (1.2.1), not by ci.yml: fontTools is not a dependency of
+this repo. It needs no font corpus — it builds its own input — so anyone with fontTools can re-run it.
 
 ⛔ It compiles and runs a throwaway Cyrius program (build/, gitignored) that reads the font and
 prints rekha's points. Run it from the repository root.

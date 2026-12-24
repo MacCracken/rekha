@@ -1,6 +1,6 @@
 # 0007 — FreeType 2.14.3's classic interpreter is the hinting oracle, reached through `ctypes`
 
-**Status**: Accepted
+**Status**: Accepted; amended at 1.2.1 (below)
 **Date**: 2026-09-21 (decided 0.8.1; recorded at 0.9.0)
 
 ## Context
@@ -35,3 +35,11 @@ is never "rekha agrees with a skip". The departures rekha keeps from FreeType ar
 - **A second hand-written interpreter as the oracle**: shares the spec's misreadings. Rejected
   after 0.8.0.
 - **freetype-py / fontTools**: extra dependencies, and fontTools has no interpreter. Rejected.
+
+## Amendment — 1.2.1 (2026-12-24)
+
+The *Negative* consequence is gone. The library is no longer the development host's:
+`scripts/ci-build-freetype.sh` builds 2.14.3 from its pinned release, `scripts/ftlib.py` finds that
+build first, and `.github/workflows/differentials.yml` regenerates both modules on it and fails on any
+difference, then sweeps the embedded face and 12 hinted fonts ([0011](0011-the-pinned-reference-comparisons.md)).
+Both modules came back byte for byte from the first such build.

@@ -264,7 +264,7 @@ jobs:
         # src/cff.cyr turns a `seac`'s bchar / achar code into an SID with fourteen contiguous
         # ranges, and a wrong range picks the wrong accent SILENTLY.
         # ⚠ `python3 scripts/cff_stdenc.py verify` cross-checks the embedded table against
-        # fontTools; fontTools is not a dependency of this repo and that mode is not run here.
+        # fontTools; fontTools is not a dependency of this repo, so differentials.yml runs that mode.
         run: |
           regen="$RUNNER_TEMP/cff_stdenc.regen.cyr"
           python3 scripts/cff_stdenc.py emit "$regen"

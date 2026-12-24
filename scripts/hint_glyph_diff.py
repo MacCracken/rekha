@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """rekha's hinted outlines against FreeType's, glyph by glyph, point by point (rekha 0.8.2).
 
-The dev-host differential for src/hint.cyr's glyph loader: every glyph of a face at every ppem,
-rekha (through a committed dumper binary) versus the installed FreeType 2.14.x (through
+The differential for src/hint.cyr's glyph loader: every glyph of a face at every ppem,
+rekha (through a throwaway dumper binary) versus FreeType 2.14.x (through
 scripts/ftshim.py: classic interpreter v35, grayscale, NO_AUTOHINT — the same oracle that
 generated programs/hint_glyph_vectors.cyr and programs/hint_unit_vectors.cyr). Where the
 committed modules pin 233 + 144 rows for CI, this script covers the other 2,300 glyphs of
@@ -19,7 +19,10 @@ records and whether each component agrees on its own.
     python3 scripts/hint_glyph_diff.py corpus [DIR|FILE ...] [--ppems 10,12,16]
             every .ttf with glyf + fpgm + prep under the directories (default: the host's font
             dirs) or named outright, one line per face: glyphs compared / agreeing / refused by
-            rekha / mismatching / rejected by FreeType's own pedantic mode. Advisory: exit 0.
+            rekha / mismatching / rejected by FreeType's own pedantic mode, then the totals.
+            Advisory, exit 0, unless --strict (1.2.1): then a glyph that differs, one rekha refuses
+            and FreeType's pedantic mode loads, a face that could not be compared, or no face at
+            all is exit 1. ⚠ Without it a run whose every dumper failed exits 0.
             --one-per-family keeps one face per family (the name before the first '-', the
             Regular where there is one): a host full of Nerd Fonts holds 150 Iosevka styles of
             57,000 glyphs each, and the styles differ in nothing the loader sees.
@@ -36,13 +39,12 @@ records and whether each component agrees on its own.
     --font PATH        the face (default fonts/LiberationSans-Regular.ttf); the dumper reads the
                        same file
 
-THE DUMPER IS THROWAWAY, exactly as scripts/kern_diff.py's: the DUMPER template below, with
-__FONT__ / __PPEM__ / __GID0__ / __GID1__ substituted, is written to build/hint_dump_<pid>.cyr,
-built with `CYRIUS_DCE=1 cyrius build` into build/hint_dump_<pid> (one build per font, ppem and
-gid range — a sweep of ten ppems is ten builds of ~0.5 s) and run; the pid in the name keeps two
-invocations of this script from sharing one binary (both are removed when the script exits), and
-run_dumper refuses a dump whose rows are not exactly the (gid, ppem) keys it asked for. Nothing
-under programs/.
+THE DUMPER IS THROWAWAY: DUMPER below is written to build/hint_dump_<pid>.cyr, built ONCE per
+invocation with `CYRIUS_DCE=1 cyrius build` into build/hint_dump_<pid>, and run once per font, ppem
+and gid range, which it reads from the file `job` in its working directory (1.2.1; until then each of
+those was a build of its own). The pid in the name keeps two invocations of this script from sharing
+one binary (both are removed when the script exits), and run_dumper refuses a dump whose rows are not
+exactly the (gid, ppem) keys it asked for. Nothing under programs/.
 It reads the whole font file through the stdlib's `file_read_all(path, buf, cap)` (lib/io.cyr:502;
 programs/ have no file reader of their own: programs/face_test.cyr uses the embedded
 fonts/face_data.cyr), opens it with rekha_font_open, warms the hinting context ONCE at 64 ppem
@@ -93,17 +95,25 @@ WHAT IS COMPARED per (gid, ppem), in this order — first failure names the clas
   4. every point, x then y: FreeType's reported points against rekha's;
   5. every tag, masked.
 
-NOT RUN IN CI. CI's Ubuntu ships FreeType 2.13.2, whose move arithmetic, ODD/EVEN, stack margin
-and DELTAP pops differ from the 2.14.3 rekha targets (ftshim refuses it); this is a dev-host
-tool, and its results go into the CHANGELOG as measurements. Python 3 stdlib + ftshim +
-`cyrius` on PATH for the dumper build. Writes only under build/.
+⚠ ONE DIFFERENCE IS BY DESIGN and is counted, not hidden: at a ppem the face's `hdmx` lists, FreeType
+reports that table's advance and rekha the distance the program fitted (rekha_hint_advance_px). Such a
+glyph agrees only when FreeType's number IS the table's byte; its points and tags are compared as ever.
+
+RUN BY .github/workflows/differentials.yml (1.2.1) on the FreeType scripts/ci-build-freetype.sh builds: `sweep` over
+the embedded face, `corpus --strict` over the fonts of scripts/corpus.txt, `selftest`. Over the host's own
+fonts it is a dev-host tool whose results go into the CHANGELOG as measurements. Python 3 stdlib +
+ftshim + `cyrius` on PATH for the dumper build. Writes only under build/.
 """
 import atexit
+import contextlib
 import glob
+import io
 import os
 import struct
 import subprocess
 import sys
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ftshim  # noqa: E402
@@ -112,6 +122,7 @@ import hint_unit_vectors as hu  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(REPO, "build")
+JOBS = min(8, os.cpu_count() or 1)
 DUMPER_NAME = "hint_dump_%d" % os.getpid()  # two invocations never share a binary
 DUMPER_SRC = os.path.join(OUT, DUMPER_NAME + ".cyr")
 DUMPER_BIN = os.path.join(OUT, DUMPER_NAME)
@@ -130,26 +141,62 @@ atexit.register(_drop_dumper)
 
 # The throwaway dumper (the docstring defines its output). A rekha program in the shape of
 # programs/*_test.cyr: the prelude, the font through file_read_all, one context warmed at 64 ppem,
-# then every glyph of [__GID0__, __GID1__) at __PPEM__ through rekha_hint_glyph and the readers.
+# then every glyph of [gid0, gid1) at `ppem` through rekha_hint_glyph and the readers. `job` is three
+# little-endian u32s (ppem, gid0, gid1) and the font's path, NUL-terminated.
 DUMPER = r'''# GENERATED by scripts/hint_glyph_diff.py — throwaway, under build/.
 include "programs/prelude.cyr"
 
-fn out(s): i64 { syscall(1, 1, s, strlen(s)); return 0; }
-fn outi(v): i64 { fmt_int(v); return 0; }
+# One write per 64 KB, not one per token.
+var OB = 0;
+var ON = 0;
+
+fn oflush(): i64 {
+    var at = 0;
+    while (at < ON) {
+        var w = syscall(1, 1, OB + at, ON - at);
+        if (w <= 0) { syscall(60, 4); }
+        at = at + w;
+    }
+    ON = 0;
+    return 0;
+}
+
+fn out(s): i64 {
+    var n = strlen(s);
+    if (ON + n > 65536) { oflush(); }
+    memcpy(OB + ON, s, n);
+    ON = ON + n;
+    return 0;
+}
+
+fn outi(v): i64 {
+    if (ON + 32 > 65536) { oflush(); }
+    if (v < 0) { store8(OB + ON, 45); ON = ON + 1; v = 0 - v; }
+    var d = 1;
+    while (v / d >= 10) { d = d * 10; }
+    while (d > 0) { store8(OB + ON, 48 + (v / d) % 10); ON = ON + 1; d = d / 10; }
+    return 0;
+}
 
 fn main(): i64 {
     alloc_init();
+    OB = alloc(65536);
+    var job = alloc(8192);
+    var jn = file_read_all("job", job, 8191);
+    if (jn < 14) { syscall(1, 2, "no job\n", 7); return 1; }
+    store8(job + jn, 0);
     var cap = 33554432;
     var buf = alloc(cap);
-    var n = file_read_all("__FONT__", buf, cap);
-    if (n <= 0) { syscall(1, 2, "read failed\n", 12); return 1; }
+    var n = file_read_all(job + 12, buf, cap);
+    if (n <= 0 || n >= cap) { syscall(1, 2, "read failed\n", 12); return 1; }
     var f = rekha_font_open(buf, n);
     if (f == 0) { syscall(1, 2, "open failed\n", 12); return 1; }
     var warm = rekha_hint_ctx(f, 64);
     if (warm == 0) { syscall(1, 2, "no hint context\n", 16); return 1; }
-    var ppem = __PPEM__;
-    var gid = __GID0__;
-    while (gid < __GID1__) {
+    var ppem = load32(job);
+    var gid = load32(job + 4);
+    var gid1 = load32(job + 8);
+    while (gid < gid1) {
         var cx = rekha_hint_ctx(f, ppem);
         var ok = rekha_hint_glyph(cx, gid);
         var det = rekha_hint_error_detail(cx);
@@ -182,6 +229,7 @@ fn main(): i64 {
         out("\n");
         gid = gid + 1;
     }
+    oflush();
     return 0;
 }
 '''
@@ -263,6 +311,20 @@ def format_row(gid, ppem, status, err, detail, points, tags, ends, adv, advpx):
 # ----------------------------------------------------------------------------------------------
 # FreeType's side
 # ----------------------------------------------------------------------------------------------
+def hdmx_widths(b, num_glyphs):
+    """{ppem: one advance byte per glyph} from a face's `hdmx`, {} when it has none. Rows are read
+    as FreeType reads them: a record is its ppem, its maximum width, then the widths."""
+    for i in range(struct.unpack_from(">H", b, 4)[0]):
+        tag, _, off, length = struct.unpack_from(">4sIII", b, 12 + 16 * i)
+        if tag == b"hdmx":
+            n, size = struct.unpack_from(">HI", b, off + 2)
+            if size < num_glyphs + 2 or 8 + n * size > length:
+                return {}
+            rows = [b[off + 8 + k * size:off + 8 + (k + 1) * size] for k in range(n)]
+            return {r[0]: r[2:2 + num_glyphs] for r in rows}
+    return {}
+
+
 class Oracle(object):
     """One face through ftshim: a warmed default face, a warmed pedantic face, the raw glyf."""
 
@@ -278,7 +340,9 @@ class Oracle(object):
             self.prep_pedantic_ok = True
         except ftshim.FTError:
             self.prep_pedantic_ok = False  # fpgm/prep themselves fail pedantic: every row will
-        self.gf = hg.Glyf(open(path, "rb").read())
+        raw = open(path, "rb").read()
+        self.gf = hg.Glyf(raw)
+        self.hdmx = hdmx_widths(raw, self.num_glyphs)
         self._names = None
 
     def _first_hintable(self):
@@ -339,12 +403,12 @@ class Oracle(object):
 # ----------------------------------------------------------------------------------------------
 # rekha's side
 # ----------------------------------------------------------------------------------------------
-def build_dumper(font, ppem, gid0, gid1):
-    """Write build/hint_dump.cyr for this font, ppem and range, build it, answer the binary."""
+def build_dumper():
+    """Write build/hint_dump_<pid>.cyr and build it, once per invocation; answers the binary."""
+    if os.path.exists(DUMPER_BIN):
+        return DUMPER_BIN
     os.makedirs(OUT, exist_ok=True)
-    src = (DUMPER.replace("__FONT__", os.path.abspath(font)).replace("__PPEM__", str(ppem))
-           .replace("__GID0__", str(gid0)).replace("__GID1__", str(gid1)))
-    open(DUMPER_SRC, "w").write(src)
+    open(DUMPER_SRC, "w").write(DUMPER)
     env = dict(os.environ, CYRIUS_DCE="1")
     r = subprocess.run(["cyrius", "build", "build/" + DUMPER_NAME + ".cyr", "build/" + DUMPER_NAME],
                        cwd=REPO, capture_output=True, text=True, env=env)
@@ -356,12 +420,15 @@ def build_dumper(font, ppem, gid0, gid1):
     return DUMPER_BIN
 
 
-def run_dumper(font, ppem, gid0, gid1):
-    """{(gid, ppem): Row} from one dumper build + run over [gid0, gid1) — exactly those keys, or
-    the run stops naming the font, the ppem and the range (a binary another invocation wrote,
-    or a dumper that stopped early, must never surface as a KeyError later)."""
-    binary = build_dumper(font, ppem, gid0, gid1)
-    r = subprocess.run([binary], capture_output=True, text=True)
+def run_dumper(font, ppem, gid0, gid1, binary=None):
+    """{(gid, ppem): Row} from one dumper run over [gid0, gid1) — exactly those keys, or the run stops
+    naming the font, the ppem and the range (a binary another invocation wrote, or a dumper that
+    stopped early, must never surface as a KeyError later)."""
+    binary = binary or build_dumper()
+    with tempfile.TemporaryDirectory(prefix="hint_dump.") as work:
+        with open(os.path.join(work, "job"), "wb") as fh:
+            fh.write(struct.pack("<III", ppem, gid0, gid1) + os.fsencode(os.path.abspath(font)) + b"\0")
+        r = subprocess.run([binary], cwd=work, capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit("dumper failed (rc %d) on %s ppem %d gids %d..%d:\n%s" % (r.returncode, font, ppem, gid0, gid1, r.stderr))
     rows = parse_dump(r.stdout)
@@ -379,8 +446,9 @@ def run_dumper(font, ppem, gid0, gid1):
 class Dump(object):
     """rekha's rows, from a saved file (--dump-file) or from dumper runs on demand."""
 
-    def __init__(self, font, dump_file=None):
+    def __init__(self, font, dump_file=None, binary=None):
         self.font = font
+        self.binary = binary
         self.rows = parse_dump(open(dump_file).read()) if dump_file else None
         self.fixed = dump_file is not None
 
@@ -392,7 +460,7 @@ class Dump(object):
             if self.fixed:
                 sys.exit("--dump-file lacks gid %d at %d ppem" % (missing[0], ppem))
             lo, hi = min(missing), max(missing) + 1
-            self.rows.update(run_dumper(self.font, ppem, lo, hi))
+            self.rows.update(run_dumper(self.font, ppem, lo, hi, self.binary))
         return {g: self.rows[(g, ppem)] for g in range(gid0, gid1)}
 
     def get(self, gid, ppem):
@@ -406,6 +474,7 @@ class Result(object):
     def __init__(self, gid, ppem):
         self.gid, self.ppem = gid, ppem
         self.cls = "agree"  # agree | refused | ft-pedantic-fails | count | advance | points | tags
+        self.hdmx = False  # FreeType's advance is the face's `hdmx` byte, and rekha's is not
         self.point_diffs = []  # (i, axis, got, want)
         self.tag_diffs = []  # (i, got, want)
         self.notes = []
@@ -428,7 +497,13 @@ def compare(oracle, row, gid, ppem):
         res.cls = "count"
         res.notes.append("points got %d want %d, ends got %s want %s" % (row.n, len(points), row.ends, list(ends)))
         return res
-    if row.advpx * 64 != adv:
+    widths = oracle.hdmx.get(ppem)
+    if row.advpx * 64 != adv and widths is not None and widths[gid] * 64 == adv:
+        # The recorded divergence (docs/development/roadmap.md): rekha_hint_advance_px is the fitted
+        # distance and reads no `hdmx`. Counted, so a run says how often it matters.
+        res.hdmx = True
+        res.notes.append("hdmx: FreeType's advance is the table's %d px, the fitted one is %d px" % (widths[gid], row.advpx))
+    elif row.advpx * 64 != adv:
         res.cls = "advance"
         res.notes.append("advance got %d px (%d F26Dot6 raw) want %d F26Dot6 (%d px)" % (row.advpx, row.adv, adv, adv // 64))
     for i in range(len(points)):
@@ -572,10 +647,11 @@ def sweep_face(oracle, dump, ppems, first=None, headers_only=False, quiet=False,
                 oracle.size(ppem)
                 results.append(compare(oracle, row, gid, ppem))
         c = {"agree": 0, "refused": 0, "ft-pedantic-fails": 0, "ft-load-fails": 0, "count": 0,
-             "advance": 0, "points": 0, "tags": 0, "simple": 0, "composite": 0}
+             "advance": 0, "points": 0, "tags": 0, "simple": 0, "composite": 0, "hdmx": 0}
         for res in results:
             gid = res.gid
             c[res.cls] += 1
+            c["hdmx"] += res.hdmx
             if res.cls in ("count", "advance", "points", "tags", "refused"):
                 n_bad += 1
                 c[oracle.kind(gid) if oracle.kind(gid) in ("simple", "composite") else "simple"] += 1
@@ -655,9 +731,37 @@ def one_per_family(paths):
     return sorted(fam.values())
 
 
+def corpus_face(job):
+    """One face of a corpus run, in a process of its own: (its printed lines, its counts or None)."""
+    path, ppems, binary = job
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        try:
+            oracle = Oracle(path)
+        except ftshim.FTError as e:
+            print("# %-60s FreeType cannot open it: %s" % (path[-60:], e))
+            return text.getvalue(), None
+        dump = Dump(path, binary=binary)
+        try:
+            _, totals = sweep_face(oracle, dump, ppems, quiet=True)
+        except SystemExit as e:
+            print("# %-60s dumper failed: %s" % (path[-60:], e))
+            return text.getvalue(), None
+        c = {k: sum(t[k] for t in totals) for k in totals[0]}
+        c["differ"] = c["count"] + c["advance"] + c["points"] + c["tags"]
+        c["loads"] = oracle.num_glyphs * len(ppems)
+        print("  %-60s %7d %7d %7d %7d %7d" % (path[-60:], c["loads"], c["agree"], c["refused"], c["differ"],
+                                               c["ft-pedantic-fails"]))
+        if c["ft-load-fails"]:
+            print("# %-60s FreeType refuses %d of the loads" % (path[-60:], c["ft-load-fails"]))
+        oracle.close()
+    return text.getvalue(), c
+
+
 def cmd_corpus(argv):
     ppems = parse_ppems(opt(argv, "--ppems"), CORPUS_PPEMS)
     dedup = flag(argv, "--one-per-family")
+    strict = flag(argv, "--strict")
     dirs = argv or DIRS
     paths = set()
     for d in dirs:
@@ -668,31 +772,32 @@ def cmd_corpus(argv):
     paths = sorted(p for p in paths if hinted_face(p))
     if dedup:
         paths = one_per_family(paths)
-    print("# %d hinted TrueType faces under %s at ppems %s (advisory%s)" % (
-        len(paths), " ".join(dirs), ",".join(str(p) for p in ppems), ", one per family" if dedup else ""))
-    sys.stdout.flush()
+    print("# %d hinted TrueType faces under %s at ppems %s (%s%s)" % (
+        len(paths), " ".join(dirs), ",".join(str(p) for p in ppems), "strict" if strict else "advisory",
+        ", one per family" if dedup else ""))
     print("# %-60s %7s %7s %7s %7s %7s" % ("face", "loads", "agree", "refused", "differ", "ft-ped"))
-    for path in paths:
-        try:
-            oracle = Oracle(path)
-        except ftshim.FTError as e:
-            print("# %-60s FreeType cannot open it: %s" % (path[-60:], e))
-            continue
-        dump = Dump(path)
-        try:
-            _, totals = sweep_face(oracle, dump, ppems, quiet=True)
-        except SystemExit as e:
-            print("# %-60s dumper failed: %s" % (path[-60:], e))
-            oracle.close()
-            continue
-        agree = sum(c["agree"] for c in totals)
-        refused = sum(c["refused"] for c in totals)
-        differ = sum(c["count"] + c["advance"] + c["points"] + c["tags"] for c in totals)
-        ped = sum(c["ft-pedantic-fails"] for c in totals)
-        print("  %-60s %7d %7d %7d %7d %7d" % (path[-60:], oracle.num_glyphs * len(ppems), agree, refused, differ, ped))
-        sys.stdout.flush()
-        oracle.close()
-    return 0
+    sys.stdout.flush()
+    total = dict.fromkeys(("loads", "agree", "differ", "refused", "ft-pedantic-fails", "ft-load-fails", "hdmx"), 0)
+    n_faces = n_failed = 0
+    if paths:
+        binary = build_dumper()  # one build, here: the workers only run it
+        with ProcessPoolExecutor(JOBS) as ex:
+            for text, c in ex.map(corpus_face, [(p, ppems, binary) for p in paths]):
+                sys.stdout.write(text)
+                sys.stdout.flush()
+                if c is None:
+                    n_failed += 1
+                    continue
+                n_faces += 1
+                for k in total:
+                    total[k] += c[k]
+    print("%d faces, %d loads: %d agree, %d differ, %d refused, %d refused where FreeType's pedantic mode also "
+          "fails, %d FreeType does not load; %d faces not compared"
+          % (n_faces, total["loads"], total["agree"], total["differ"], total["refused"], total["ft-pedantic-fails"],
+             total["ft-load-fails"], n_failed))
+    print("known difference: %d of those that agree take FreeType's advance from `hdmx`, which rekha does not read"
+          % total["hdmx"])
+    return 1 if strict and (total["differ"] or total["refused"] or n_failed or not n_faces) else 0
 
 
 def mkdump_text(oracle, ppem, gid0, gid1):
@@ -775,7 +880,8 @@ def cmd_selftest(argv):
     assert n_bad == 2, n_bad
     n_ok, _ = sweep_face(oracle, dump, (ppem,), quiet=True, gids=[h, e_acute] + comps)
     assert n_ok == 0, n_ok
-    print("selftest: ok (%s and %s kept under build/)" % (path, bad_path))
+    print("the two dumps are kept: %s and %s" % (path, bad_path))
+    print("selftest: ok")
     oracle.close()
     return 0
 

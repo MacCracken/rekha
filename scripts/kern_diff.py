@@ -13,11 +13,20 @@ subtables, so the accumulate / override / skip rule is rekha's in both columns a
 here. The script reports how many fonts have a single applicable subtable, where that question does
 not arise and the comparison is parse against parse with nothing in between.
 
-⛔ THIS IS A DEV-HOST DIFFERENTIAL, not a committed one: it reads the machine's installed fonts,
-which are not in this repo and are not the same on another machine. `scripts/cff2_wide_diff.py`,
-`scripts/cff_fontmatrix_diff.py` and `scripts/metrics_var_diff.py` build their own input and are
-reproducible anywhere; this one is in the same class as rekha's CFF and WOFF2 corpus sweeps. Run it
-and record the counts.
+⛔ THE QUESTION IS `rekha_kern_table_pair`, THE TABLE ALONE (1.2.1). Through 1.2.0 this asked
+`rekha_kern_pair`, which has answered from GPOS since 0.6.6 when a font has both, so on such a font it
+compared GPOS with `kern` and called the difference a mismatch (Ubuntu Bold Italic: 115 of 8,366).
+
+⚠ ONE KNOWN DEFECT IS CHECKED, NOT SKIPPED. A Microsoft subtable's length is a u16, so more than
+10,920 pairs cannot be declared and real fonts store the length modulo 65,536 (PT Serif Italic: 20,730
+pairs). fontTools and HarfBuzz read every pair; rekha skips the subtable and answers 0
+(docs/development/roadmap.md, 1.2.2). Such a pair is held to that 0 and counted; when rekha reads them
+this fails, which is the reminder to delete the rule.
+
+⛔ WITH NO ARGUMENT IT IS A DEV-HOST DIFFERENTIAL: it reads the machine's installed fonts, which are
+not in this repo and are not the same on another machine; run it and record the counts. Over the
+pinned fonts of scripts/corpus.txt it is a standing check, in
+.github/workflows/differentials.yml (1.2.1).
 
 ⛔ Compiles and runs a throwaway Cyrius program under build/ (gitignored). Run from the repo root.
 """
@@ -51,7 +60,7 @@ fn main(): i64 {
     var np = load64(pb);
     var i = 0;
     while (i < np) {
-        fmt_int(rekha_kern_pair(f, load64(pb + 8 + i * 16), load64(pb + 16 + i * 16)));
+        fmt_int(rekha_kern_table_pair(f, load64(pb + 8 + i * 16), load64(pb + 16 + i * 16)));
         syscall(1, 1, "\n", 1);
         i = i + 1;
     }
@@ -73,21 +82,43 @@ def applicable(sub):
     return (cov & 1) != 0 and (cov & 2) == 0 and (cov & 4) == 0
 
 
+def overlong(data):
+    """The indices of a Microsoft table's format 0 subtables whose pairs outrun the declared length."""
+    out = set()
+    if data[:2] == b"\0\0":
+        at, n = 4, struct.unpack_from(">H", data, 2)[0]
+        for i in range(n):
+            if at + 8 > len(data):
+                break
+            _, length, cov, pairs = struct.unpack_from(">HHHH", data, at)
+            if cov >> 8 == 0 and 14 + 6 * pairs > length:
+                out.add(i)
+            at += length
+    return out
+
+
 def expected(font):
-    """The accumulated value per (leftGid, rightGid), under rekha's combination rule."""
+    """The accumulated value per (leftGid, rightGid), under rekha's combination rule; how many
+    subtables apply; and the pairs only an overlong subtable carries, which rekha answers 0 for."""
     gid = {n: i for i, n in enumerate(font.getGlyphOrder())}
-    total, napplicable = {}, 0
-    for sub in font["kern"].kernTables:
+    total, napplicable, skipped = {}, 0, set()
+    long = overlong(font.reader["kern"])
+    for i, sub in enumerate(font["kern"].kernTables):
         if not applicable(sub):
             continue
         napplicable += 1
+        if i in long:
+            skipped |= {(gid[a], gid[b]) for a, b in sub.kernTable if a in gid and b in gid}
+            continue
         override = (not getattr(sub, "apple", False)) and (sub.coverage & 8) != 0
         for (a, b), v in sub.kernTable.items():
             if a not in gid or b not in gid:
                 continue
             k = (gid[a], gid[b])
             total[k] = v if override else total.get(k, 0) + v
-    return total, napplicable
+    for k in skipped:
+        total.setdefault(k, 0)
+    return total, napplicable, len(skipped)
 
 
 def rekha_values(path, pairs):
@@ -120,17 +151,18 @@ def main(argv):
             paths |= set(glob.glob(os.path.join(d, "**", "*." + ext), recursive=True))
 
     fonts, total_pairs, same, mism, absent_ok, absent_bad = 0, 0, 0, 0, 0, 0
-    single = 0
+    single = n_long = 0
     skipped = []
     for p in sorted(paths):
         try:
             f = TTFont(p, fontNumber=0, lazy=True)
             if "kern" not in f:
                 continue
-            want, napp = expected(f)
+            want, napp, nlong = expected(f)
             ng = len(f.getGlyphOrder())
             f.close()
         except Exception as e:
+            skipped.append((p, "fontTools: %s: %s" % (type(e).__name__, e)))
             continue
         if not want:
             skipped.append((p, "no applicable subtable"))
@@ -152,6 +184,7 @@ def main(argv):
             skipped.append((p, "rekha would not open it"))
             continue
         fonts += 1
+        n_long += nlong
         if napp == 1:
             single += 1
         bad = 0
@@ -163,7 +196,7 @@ def main(argv):
                 mism += 1
                 bad += 1
                 if bad <= 2:
-                    print("  MISMATCH %s %s: fontTools %d rekha %d"
+                    print("  MISMATCH %s %s: expected %d, rekha %d"
                           % (os.path.basename(p), k, want[k], got[i]))
         for j in range(len(absent)):
             if got[len(keys) + j] == 0:
@@ -176,6 +209,8 @@ def main(argv):
     print("\n%d fonts, %d pairs: %d identical, %d mismatched" % (fonts, total_pairs, same, mism))
     print("%d of %d fonts have a SINGLE applicable subtable (parse against parse, no rule between)"
           % (single, fonts))
+    print("known defect: %d of those pairs are in a subtable too long for its u16 length, and rekha answers 0"
+          % n_long)
     print("absent-pair probes: %d correctly 0, %d wrong" % (absent_ok, absent_bad))
     for p, why in skipped:
         print("skipped %s: %s" % (os.path.basename(p), why))

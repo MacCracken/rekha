@@ -9,9 +9,10 @@
 # FT_LOAD_PEDANTIC on a second warmed face and gave the same points, tags and advance, so no
 # instruction was skipped silently on any row. Nothing here was computed by rekha.
 #
-# ⛔ NOT REGENERATED IN CI. CI's Ubuntu ships FreeType 2.13.2, whose move arithmetic, ODD/EVEN
-# test, stack margin and DELTAP pop discipline differ from the 2.14.3 rekha targets. Regenerate
-# by hand on a 2.14.x host with
+# ⛔ TIED TO FreeType 2.14.3. 2.13.2's move arithmetic, ODD/EVEN test, stack margin and DELTAP pop
+# discipline differ from the version rekha targets. .github/workflows/differentials.yml regenerates
+# this file on a pinned build and fails on any difference (1.2.1). Regenerate with
+#   bash scripts/ci-build-freetype.sh
 #   python3 scripts/hint_glyph_vectors.py emit programs/hint_glyph_vectors.cyr
 # and review the diff like any other transcription. The emitter lints and formats its output
 # before writing it, so this file is gate-clean by construction, and two emits are identical.
@@ -39,7 +40,7 @@
 #   * hg_row_contours(r) / hg_row_end(r, c) are the outline's contour count and end indices
 #     (absolute, phantoms excluded), the same at every ppem of a glyph.
 #   * the ppems: simple rows and the empty glyph at 8, 9, 11, 12, 13, 16, 18, 24, 32, 48;
-#     composite rows at 12, 16, 24 only (size budget: ~5,600 lines at all ten, 4544
+#     composite rows at 12, 16, 24 only (size budget: ~5,600 lines at all ten, 4545
 #     this way), chosen where their programs are seen to act and where the two negative-half
 #     offsets fall. scripts/hint_glyph_diff.py sweeps every glyph at every ppem on a dev host.
 #

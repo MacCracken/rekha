@@ -1,0 +1,76 @@
+name: Differentials
+
+# rekha against FreeType and fontTools, from pinned inputs (1.2.1): scripts/ci-differentials.sh.
+#
+# ⚠ WHY THIS IS NOT PART OF ci.yml, and gates neither a pull request nor a release: it downloads a FreeType
+# release, two Python packages and 27 fonts, so another site's outage would block work it says nothing
+# about. ci.yml needs the toolchain and sadish and nothing else.
+#
+# ⚠ EVERY REFERENCE IS PINNED BY HASH, so only a change in this repository can change an answer. That is
+# what the push trigger is for; it names the paths that can. The weekly run catches what the pins do not
+# hold: the runner image, its compiler and Python, a download that has gone.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'fonts/**'
+      - 'programs/prelude.cyr'
+      - 'programs/hint_*_vectors.cyr'
+      - 'cyrius.cyml'
+      - 'cyrius.lock'
+      - '.github/workflows/differentials.yml'
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# `shell: bash` is `bash --noprofile --norc -eo pipefail {0}`; the implicit default has no pipefail.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One job per group: they share no input, and two runs in one checkout would share build/. A failure
+    # in one says nothing about the others, so all three always finish.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [built, hinting, corpus]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Cyrius toolchain
+        run: bash scripts/ci-install-cyrius.sh
+
+      - name: Resolve dependencies
+        # ci.yml is the lock's gate; this only vendors lib/.
+        run: cyrius deps
+
+      - name: Build the pinned FreeType
+        if: matrix.group != 'built' # those are compared with fontTools alone
+        run: bash scripts/ci-build-freetype.sh
+
+      - name: Install the pinned Python packages
+        run: |
+          python3 -m venv build/venv
+          build/venv/bin/python -m pip install --disable-pip-version-check --only-binary :all: \
+            --require-hashes -r scripts/requirements-differentials.txt
+
+      - name: Compare
+        env:
+          GROUP: ${{ matrix.group }}
+        run: PYTHON=build/venv/bin/python bash scripts/ci-differentials.sh "$GROUP"

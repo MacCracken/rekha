@@ -1,0 +1,47 @@
+# differentials.expected — what scripts/ci-differentials.sh must see, exactly: `<check>: <a whole line of
+# its output>` (1.2.1). The inputs are pinned, so a total that moves is a change in rekha, in a comparison
+# script or in a pin. Read the new line in the log, say in the CHANGELOG why it moved, and put it here.
+
+cff2-blend: TOTAL: 550 points over 100 glyph instances, 550 identical, 0 mismatched
+cff-fontmatrix: 12 of 12 matrices agree
+cff-stdenc: the embedded table matches fontTools exactly: all 256 codes, 149 assigned
+metrics-var: 312 of 312 metric values identical
+hint-unit-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 39 fonts, 167 programs (33 composite rows), 9208 lines, 699812 bytes (cap 900000), lint --strict and fmt clean
+hint-unit-vectors: programs/hint_unit_vectors.cyr is what the reference answers
+hint-glyph-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 31 glyphs, 233 rows, 5372 points, 4545 lines, lint --strict and fmt clean
+hint-glyph-vectors: programs/hint_glyph_vectors.cyr is what the reference answers
+hint-prep: 2442 values compared, 0 mismatches
+hint-selftest: selftest: ok
+hint-face: ppem  8: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem  9: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 11: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 12: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 13: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 16: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 18: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 24: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 32: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+hint-face: ppem 48: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
+corpus-fonts: corpus: 27 fonts verified
+corpus-outlines: FreeType 2.14.3
+corpus-outlines: 18 faces, 46968 characters, 58435 glyphs, 3382463 points: 0 mismatches
+corpus-outlines:   known differences applied: 62 glyphs slid by lsb - xMin, 9252 without a closing point, 290 scaled components at 1/64 unit, 0 fractional charstrings against fontTools
+corpus-hinting: # 12 hinted TrueType faces under build/corpus at ppems 9,12,13,20 (strict)
+corpus-hinting: 12 faces, 110304 loads: 109420 agree, 0 differ, 0 refused, 884 refused where FreeType's pedantic mode also fails, 0 FreeType does not load; 0 faces not compared
+corpus-hinting: known difference: 3 of those that agree take FreeType's advance from `hdmx`, which rekha does not read
+corpus-woff2: fontTools 4.69.1, brotli 1.2.1
+corpus-woff2: 9 unique files, 9 identical; 14301 glyphs, 0 mismatched
+corpus-woff2: 8 with a transformed glyf, 0 with a transformed hmtx; reference SFNTs 2061556 B
+corpus-kern: 3 fonts, 31823 pairs: 31823 identical, 0 mismatched
+corpus-kern: 3 of 3 fonts have a SINGLE applicable subtable (parse against parse, no rule between)
+corpus-kern: known defect: 20730 of those pairs are in a subtable too long for its u16 length, and rekha answers 0
+corpus-kern: absent-pair probes: 1500 correctly 0, 0 wrong
+corpus-gpos: 14 fonts, 113400 pairs: 113400 identical, 0 mismatched
+corpus-gpos: 20624 of those pairs carry a non-zero kern; the rest prove the misses
+corpus-gpos: subtables seen: 25 PairPos format 1, 70 format 2, 34 behind an extension lookup
+corpus-uvs: FreeType 2.14.3
+corpus-uvs: installed     1 fonts,   14787 listed sequences,    55632 questions: 0 mismatches
+corpus-uvs: synthetic fonts share 315 lists between selectors
+corpus-uvs: synthetic    60 fonts,  165922 listed sequences,   565942 questions: 0 mismatches
+corpus-uvs: broken     3000 tables,  1466800 questions: 2584 refused by both, 416 kept by both: 0 mismatches
+corpus-uvs: uvs_diff: PASS

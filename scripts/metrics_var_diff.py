@@ -19,8 +19,8 @@ last three columns below check exactly that.
 
     python3 scripts/metrics_var_diff.py           # needs fontTools; non-zero on any mismatch
 
-⚠ NOT A CI GATE: fontTools is not a dependency of this repo, as with `scripts/cff_stdenc.py
-verify`. It needs no font corpus — it builds its own input — so it is committed and re-runnable.
+⚠ RUN BY .github/workflows/differentials.yml (1.2.1), not by ci.yml: fontTools is not a dependency of
+this repo. It needs no font corpus — it builds its own input — so anyone with fontTools can re-run it.
 
 ⛔ Compiles and runs a throwaway Cyrius program under build/ (gitignored). Run from the repo root.
 """

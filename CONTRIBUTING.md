@@ -15,9 +15,8 @@ call. In 1.x a change to the surface is an ADDITION, never anything else.
 - sadish at the tag `[deps.sadish]` pins (0.12.1); `cyrius deps` vendors it into `lib/`. A local
   `path = "../sadish"` beside the tag is used only under `CYRIUS_LOCAL=1` (cyrius 6.7.6+) and is
   never committed.
-- python3 for the scripts under `scripts/` (no third-party modules for the ones CI runs; the
-  `*_diff.py` differentials need fontTools, and `woff2_diff.py` also `brotli`); the hinting oracles need
-  the host's `libfreetype` **2.14.x** — CI's is 2.13.2, so those never run in CI.
+- python3 for the scripts under `scripts/` (no third-party modules for the ones `ci.yml` runs). The
+  comparisons with FreeType and fontTools need three pinned downloads: *The reference comparisons*, below.
 
 ## Build and test
 
@@ -63,6 +62,29 @@ that note (1.1.1). CHANGELOG 1.1.0, 1.1.1.
 9. Build and run every suite, both DCE modes; ELF checks; cross-target link checks
    (`--aarch64`, `--agnos`); the syscall allowlist scan; the docs job (`VERSION`, the
    CHANGELOG heading, README's `Version:` line, the required files).
+
+## The reference comparisons
+
+`.github/workflows/differentials.yml` holds rekha against FreeType 2.14.3 and fontTools, over fonts it
+builds and 27 it downloads, everything pinned by hash ([ADR 0011](docs/adr/0011-the-pinned-reference-comparisons.md)).
+It runs weekly and on a push to `main` that touches something it reads. By hand, the same way:
+
+```bash
+bash scripts/ci-build-freetype.sh     # FreeType 2.14.3 under build/; needs a C compiler, make, curl, xz
+```
+
+```bash
+python3 -m venv build/venv && build/venv/bin/pip install --require-hashes -r scripts/requirements-differentials.txt
+```
+
+```bash
+PYTHON=build/venv/bin/python bash scripts/ci-differentials.sh     # or one group or check: corpus-kern
+```
+
+⛔ **A check passes on exit 0 AND its exact totals**, `scripts/differentials.expected`. When a change is
+meant to move one, the new line goes in that file in the same commit, with the reason in the CHANGELOG.
+Run it before a release that touches a reader or the hint machine; the scripts also take a font directory,
+or with no argument sweep the machine's own fonts.
 
 ## Rules
 

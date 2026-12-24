@@ -5,6 +5,85 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-24 — the reference comparisons in CI
+
+A patch release with **no change to the library's code**: `docs/api/surface.txt` is byte-identical to 1.2.0's
+and so are the code lines of both bundles; `dist/` differs in its version headers and one comment. FreeType and
+fontTools now hold rekha to exact totals in a workflow, from pinned inputs. Moving from 1.2.0 is a tag change.
+
+### Added — `.github/workflows/differentials.yml`
+
+- **Sixteen checks in three jobs**, weekly, on demand, and on a push to `main` that touches something they read.
+  It gates neither a pull request nor a release: it depends on other people's servers.
+- **Every reference is pinned by sha256** ([ADR 0011](docs/adr/0011-the-pinned-reference-comparisons.md)):
+  FreeType 2.14.3 built from its release by `scripts/ci-build-freetype.sh` (the signature was verified when
+  the hash was taken), fontTools 4.69.1 and brotli 1.2.1, and **27 fonts, 11 MB**, in `scripts/corpus.txt`
+  with their licences — OFL 1.1, UFL 1.0, Bitstream Vera. The fonts are downloaded, not committed.
+- ⛔ **Exit 0 is not a pass.** Several of these scripts skip what they cannot parse, and a run that compared
+  nothing has no mismatches. `scripts/ci-differentials.sh` also requires the exact totals in
+  `scripts/differentials.expected`.
+- **`programs/hint_unit_vectors.cyr` and `hint_glyph_vectors.cyr` are regenerated and compared byte for
+  byte.** Both came back identical from the first pinned build; only their headers' note on CI changed here.
+- **`scripts/outline_diff.py`**: every character U+0000..U+10FFFF, every advance and every unhinted outline
+  against FreeType. The CFF and `cmap` sweeps of 0.4.x were run from scripts that were never committed.
+
+### Measured
+
+| against | over | asked | differ |
+|---|---|---|---|
+| FreeType 2.14.3, hinted | the embedded face, 16 sizes | 41,920 loads | **0** |
+| | 165 host faces, 12 ppem | 2,593,954 loads | **0** — 595 refused, as FreeType's pedantic mode refuses them |
+| | 12 pinned faces, 4 sizes | 110,304 loads | **0** — 884 refused the same way |
+| FreeType 2.14.3, unhinted | 307 host faces | 4,270,036 glyphs, 261,705,284 points | **0** — one glyph in 3 faces refused, the known point cap |
+| | 18 pinned faces | 58,435 glyphs, 46,968 characters | **0** |
+| fontTools, WOFF2 | 286 host files | 124,023 glyphs | **0** |
+| | 9 pinned files | 14,301 glyphs | **0** |
+| fontTools, `kern` | 16 host fonts, 3 pinned | 195,006 pairs | **0** but the 20,730 below |
+| fontTools, GPOS | 14 pinned fonts | 113,400 pairs | **0** |
+
+- ⚠ **The hinting sweeps had run nowhere since 2026-10-16**, when the development host moved to FreeType 2.15.0
+  and `scripts/ftshim.py` refused it, as it should. 1.1.2 changed 85 lines of `src/hint.cyr` in that time. The
+  first two rows are the check it did not get.
+- **`hdmx` on a real face, for the first time**: PT Serif Italic and Ubuntu Bold Italic, all 69 sizes they list,
+  65,011 loads. rekha's fitted advance is the table's in all but 28 — one Ubuntu glyph, whose byte is 0.
+
+### Found — two answers no reference gives, unchanged here and next (roadmap 1.2.2)
+
+- **An outline is not moved to its side bearing.** Where a `glyf` glyph's `hmtx` bearing is not its record's
+  `xMin`, FreeType, HarfBuzz and fontTools slide the outline by the difference. `rekha_load_glyph` does not:
+  1,421,745 of 34,365,623 host outlines, in 1,732 of 1,750 faces, by one font unit each time.
+- **A `kern` subtable past 64 KB answers 0 for every pair.** PT Serif Italic has 20,730 pairs, more than its u16
+  length can declare. rekha skips it; HarfBuzz and fontTools read it all. `rekha_kern_pair` is right on that
+  font, which has the same pairs in GPOS, and wrong on one that has `kern` alone.
+
+Both are checked and counted, not skipped, so the fix will fail these checks until the rule is deleted.
+
+### Fixed — the comparison scripts
+
+- `scripts/woff2_diff.py` read the on-curve flags eight bytes apart in an array of single bytes, past its end,
+  on both sides, so a wrong flag could have passed. 1.1.3's figure of 0 mismatched in 111,732 glyphs stands
+  for everything but the flags; the rerun above covers them.
+- `scripts/kern_diff.py` asked `rekha_kern_pair`, which answers from GPOS when a font has both, and called the
+  difference a mismatch. It asks `rekha_kern_table_pair`, and names the fonts fontTools could not parse.
+- `scripts/hint_glyph_diff.py corpus` exited 0 whatever it found: `--strict` does not. It builds its dumper once
+  instead of once per font and size and compares fonts in parallel: 118 s to 11 s on the pinned fonts, the same rows.
+- `outline_diff.py`, `woff2_diff.py` and `uvs_diff.py` take a relative directory.
+
+### Tests
+
+- **Each of the sixteen checks was made to fail**, by a fault planted in a copy of the tree: fourteen in rekha
+  or in a committed module (a rounding constant one off, the last pair of a kerning set missed, one character
+  unmapped, one digit of a vector), and others in what is around it — FreeType 2.15.0 in the pin's place, a
+  script that skips every font, a library that does not compile, a wrong digest, a font nobody listed.
+- The workflow's own steps ran unedited in clean Ubuntu 26.04 containers, as an ordinary user: three jobs, all
+  green, each under two minutes, `cyrius.lock` and every tracked file untouched.
+- 37 suites × DCE off and on: 76 runs with the smoke, all pass, and each prints what it printed at 1.2.0.
+
+### Changed — documentation
+
+- `CONTRIBUTING.md` says how to run the comparisons by hand; ADR 0007 is amended; eleven scripts and both vector
+  modules no longer say they cannot run in CI. `src/hint.cyr`'s note on `hdmx` carries the measurement.
+
 ## [1.2.0] - 2026-12-24 — variation selectors
 
 The first call added since the 0.9.0 freeze, and a denial of service closed: a crafted 764 KB font took

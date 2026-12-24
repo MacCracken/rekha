@@ -1,0 +1,41 @@
+# corpus.txt — the fonts scripts/ci-differentials.sh compares rekha on (1.2.1): sha256, licence, URL.
+#
+# DECISION (1.2.1): the fonts are pinned here, not committed. The digest fixes the bytes, so a run means
+# the same thing on any machine, and the repository carries no font but the embedded face. Every licence
+# is one that allows use and redistribution, read from the project's licence file and the font's own
+# name table. URLs name a commit or a published package version, never a branch.
+#
+# 27 files, 11258788 bytes. What each group is for:
+#   .otf    CFF outlines: name-keyed, and one CID-keyed face whose cmap has a format 14 table (Noto Sans JP)
+#   .ttf    glyf outlines and real hinting programs from separate foundries and tools; kern format 0 in
+#           DejaVu Sans, PT Serif and Ubuntu; side bearings off xMin in DejaVu; scaled components in Amiri
+#   .woff2  other people's encoders, over glyf (transformed) and CFF
+# scripts/ci-fetch-corpus.sh downloads and verifies them. After a change here, the totals in
+# scripts/differentials.expected move with it.
+08df266400933d3178d081a45f94a08814c3e55b4b7dd2e0ff69cb1329f13ab6 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/OTF/SourceSans3-Regular.otf
+f8062257f4693e438a8e317c9fe2b4393f0d4eed84d897edcbfd733c30a1c1a1 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-serif/80d3f8894c09c937bebfa9011247d2e1c79fd6f4/OTF/SourceSerif4-It.otf
+9f9664e2edf6f045c11e774f9bd0be6993971f2544a39061a5ce478b96b051f8 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-code-pro/803b7e23ec97ae58b6232ea76519a76d428ba268/OTF/SourceCodePro-Regular.otf
+ddbbb4cf24c2d4297cb9ba36dd00c27cea3e9065bfb1777809c49ae18809da93 OFL-1.1        https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans/fonts/complete/otf/IBMPlexSans-Regular.otf
+dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073 OFL-1.1        https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/JP/NotoSansJP-Regular.otf
+ab391c4147d054c48976e98322ad0eefe1427aa0e0502a12a4c75d80a70cfcd7 OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/amiri/Amiri-Regular.ttf
+ae3cb2dcbc925809dd29d2a44e9802211cab66be541bacbfc9c08c74b27c3742 OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/caladea/Caladea-Bold.ttf
+f6418f708baede9789daef5d458c0f53d2a888af9820e8062934e504fedc6595 OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/carlito/Carlito-Regular.ttf
+845e06bb4673a908a5f3b3b4ac9f38841750a07faa9aa45bfcb5796893346f0b OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/gentiumplus/GentiumPlus-Regular.ttf
+b47ebd72b5ce53b60f909033ff84d6fc12358cc147e2981f8c321ad3f36246b6 OFL-1.1        https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf
+e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1 OFL-1.1        https://raw.githubusercontent.com/JetBrains/JetBrainsMono/19371302b95d218af43299bce79ddbddd0bc364d/fonts/ttf/JetBrainsMono-Regular.ttf
+d0332f52868370fd83ae7fa46470f90c8f2eab2fcf12bc4f88080b340c95a830 OFL-1.1        https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_Main-Regular.ttf
+f57e95ff9dc85691a3b2e193f2028db36f6663939a46c0fc4f286d618b80b7ce OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/ptserif/PT_Serif-Web-Italic.ttf
+192afd78f0f54a3c69eaf02d43f4d9a821e9d6110e41d3d25d61a7385cd580e4 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/TTF/SourceSans3-It.ttf
+5942266ed398b155d7dc23e36833e7ec6be988f2439bdbeb8ef1bede808eaa91 OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/tinos/Tinos-Italic.ttf
+875d776e7f33c50b1d1b594791da0eba9865648f232f08bcba00bba9dfa01d96 UFL-1.0        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ufl/ubuntu/Ubuntu-BoldItalic.ttf
+7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954 Bitstream-Vera https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf
+b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582 Bitstream-Vera https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSansMono.ttf
+78efbe80177406a1b80d5925e706e3366290bf0d5309d7b0bd2d7f0d607f3c4c OFL-1.1        https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans/fonts/complete/woff2/IBMPlexSans-Regular.woff2
+e06f6b1bc553aaea4e4668023ed0ab0a147129c3107f511bc7d03d361b0ae085 OFL-1.1        https://raw.githubusercontent.com/rsms/inter/353b61b9f4430d5f420d56605a6e7993e0941470/docs/font-files/Inter-Regular.woff2
+f1a7a03672cdd494ce0d5543fac6e4360fe22403c6de297fdc2e55a815f7baff OFL-1.1        https://raw.githubusercontent.com/JetBrains/JetBrainsMono/19371302b95d218af43299bce79ddbddd0bc364d/fonts/webfonts/JetBrainsMono-Regular.woff2
+c2342cd8b869e01752a9321dc17213fc40d4d04c79688c1d43f2cf316abd7866 OFL-1.1        https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_Main-Regular.woff2
+0cdd387c9590a1a9f9794560022dbb59654a7d86f187aa0c81495ad42d3a7308 OFL-1.1        https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_AMS-Regular.woff2
+714eee29b70d191f5bf4b3a06b68f2c50522b1303d31c7d44dcefdcc5f9defd0 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-code-pro/803b7e23ec97ae58b6232ea76519a76d428ba268/WOFF2/TTF/SourceCodePro-Regular.ttf.woff2
+63de0da0cc05298e2e9c6e5cef506d8454ca665f6e668a99d94f51174b9256ed OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/WOFF2/OTF/SourceSans3-Regular.otf.woff2
+53492fb3a0def77354f166a55d09b63a10855e91c206c7620a81cf56e97f8ec3 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/WOFF2/TTF/SourceSans3-Regular.ttf.woff2
+6d4fd4c0f08798a478fe34aafea9bf5cfa1cbc6ae4b834193febaee74254d10c OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-serif/80d3f8894c09c937bebfa9011247d2e1c79fd6f4/WOFF2/TTF/SourceSerif4-Bold.ttf.woff2

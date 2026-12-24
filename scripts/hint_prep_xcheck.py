@@ -27,9 +27,8 @@ Only glyph bytes change; the font's fpgm, prep, cvt and maxp are untouched, so t
 FreeType runs are the real ones. FreeType ignores table checksums, which is why the copy needs no
 checksum fix-up.
 
-NOT RUN IN CI. CI's Ubuntu ships FreeType 2.13.2, which ftshim refuses (its prep arithmetic
-differs from the 2.14.x rekha targets); run this by hand on a 2.14.x host whenever
-hint_prep_vectors.py or the pins change. Python 3 stdlib only.
+RUN BY .github/workflows/differentials.yml (1.2.1) on the FreeType 2.14.3 scripts/ci-build-freetype.sh
+builds, and by hand the same way whenever hint_prep_vectors.py or the pins change. Python 3 stdlib only.
 """
 import ctypes
 import os

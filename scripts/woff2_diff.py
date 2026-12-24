@@ -9,13 +9,14 @@ rekha_font_open. The only variable is the reconstruction. Compared per glyph: th
 code, the advance, the left side bearing and the whole outline (contour ends, points, on-curve
 flags); per file: the glyph count, unitsPerEm and the cmap over U+0000..U+2FFFF.
 
-⭐ WHAT THIS SETTLES THAT CI CANNOT. programs/woff2_test.cyr compresses its containers with sankoch's
+⭐ WHAT THIS SETTLES THAT THE SUITE CANNOT. programs/woff2_test.cyr compresses its containers with sankoch's
 encoder and rekha inflates them with sankoch's decoder, so a mistake the two share would pass. Here
 the streams come from other people's encoders and the reference inflates them with Google's brotli.
 
-⛔ A DEV-HOST DIFFERENTIAL, like scripts/kern_diff.py: it reads this machine's fonts, which are not in
-this repo and differ on another machine. Run it and record the counts. A collection (`ttcf` flavour)
-is skipped and named: fontTools does not read one.
+⛔ WITH NO ARGUMENT IT IS A DEV-HOST DIFFERENTIAL: it reads this machine's fonts, which differ on
+another machine; run it and record the counts. Over the pinned fonts of scripts/corpus.txt it is a
+standing check, in .github/workflows/differentials.yml (1.2.1). A collection (`ttcf` flavour) is skipped
+and named: fontTools does not read one.
 
 ⛔ Builds a throwaway Cyrius program under build/ (gitignored). Run from the repo root.
 """
@@ -69,7 +70,7 @@ fn glyph(f, g): i64 {
     while (i < np) {
         h = mix(h, load64(rekha_outline_xs(o) + i * 8));
         h = mix(h, load64(rekha_outline_ys(o) + i * 8));
-        h = mix(h, load64(rekha_outline_on_curve(o) + i * 8));
+        h = mix(h, load8(rekha_outline_on_curve(o) + i));
         i = i + 1;
     }
     return h;
@@ -118,7 +119,7 @@ def find(args):
         if os.path.isfile(a):
             paths.append(os.path.abspath(a))
             continue
-        for d, _, names in os.walk(a):
+        for d, _, names in os.walk(os.path.abspath(a)):
             paths += [os.path.join(d, n) for n in names if n.lower().endswith(".woff2")]
     seen = {}
     for p in sorted(set(paths)):

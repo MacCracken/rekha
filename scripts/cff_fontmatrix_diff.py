@@ -17,8 +17,8 @@ points rekha must produce.
 glyph draws (0, 0), (1000, 0), (0, 1000), so the three decoded points ARE the matrix: p0 gives the
 translation and p1, p2 give the two columns.
 
-⚠ NOT A CI GATE: fontTools is not a dependency of this repo, as with `scripts/cff_stdenc.py
-verify`. It needs no font corpus — it builds its own input — so it is committed and re-runnable.
+⚠ RUN BY .github/workflows/differentials.yml (1.2.1), not by ci.yml: fontTools is not a dependency of
+this repo. It needs no font corpus — it builds its own input — so anyone with fontTools can re-run it.
 
 ⛔ Compiles and runs a throwaway Cyrius program under build/ (gitignored). Run from the repo root.
 """

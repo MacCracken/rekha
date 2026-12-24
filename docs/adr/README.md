@@ -23,3 +23,4 @@ the source header stays the normative text where one exists.
 - [0008 — The embedded default face is a freestanding generated data module outside the bundle](0008-the-embedded-default-face.md)
 - [0009 — The freeze: `public fn` in `src/`, a `private` bundle, a promise the compiler keeps](0009-the-freeze.md)
 - [0010 — The zero-leaf sidecar: a bundle's leaves are what the compile-verify proves](0010-the-zero-leaf-sidecar.md)
+- [0011 — The reference comparisons run on pinned downloads, in a workflow of their own](0011-the-pinned-reference-comparisons.md)

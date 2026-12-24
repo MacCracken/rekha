@@ -16,10 +16,12 @@
 # confirmed equal on a second fresh face under FT_LOAD_PEDANTIC. Nothing here was computed
 # by rekha or by a second hand-written interpreter.
 #
-# ⛔ NOT REGENERATED IN CI. CI's Ubuntu ships FreeType 2.13.2, whose move arithmetic (the
-# fv * 0x10000 / F_dot_P quotient), ODD/EVEN test, stack margin and DELTAP pop discipline differ
-# from the 2.14.3 rekha targets; `fv_b1_regime` below is a move the two versions disagree on.
-# Regenerate by hand on a 2.14.x host with
+# ⛔ TIED TO FreeType 2.14.3. 2.13.2's move arithmetic (the fv * 0x10000 / F_dot_P quotient),
+# ODD/EVEN test, stack margin and DELTAP pop discipline differ from the version rekha targets;
+# `fv_b1_regime` below is a move the two versions disagree on.
+# .github/workflows/differentials.yml regenerates this file on a pinned build and fails on any
+# difference (1.2.1). Regenerate with
+#   bash scripts/ci-build-freetype.sh
 #   python3 scripts/hint_unit_vectors.py emit programs/hint_unit_vectors.cyr
 # and review the diff like any other transcription. The emitter lints and formats its output
 # before writing it, so this file is gate-clean by construction.
