@@ -1,6 +1,6 @@
 # rekha
 
-Version: 1.1.3
+Version: 1.2.0
 
 **rekha** (रेखा — Sanskrit/Hindi: *line / outline / contour / stroke*) is
 a pure-Cyrius vector/outline font subsystem for AGNOS. It parses
@@ -15,7 +15,7 @@ becomes pixels* (fill → coverage). rekha is pure CPU Cyrius: no GPU, no C
 shim, no external binaries.
 
 ⭐ **1.0.0 — the API is frozen (0.9.0) and promised for the 1.x line.**
-[`docs/api/`](docs/api/README.md) is the reference — 178 functions and 72 constants in the bundle,
+[`docs/api/`](docs/api/README.md) is the reference — 179 functions and 72 constants in the bundle,
 10 in the data module, each with its signature, units, sentinel and allocation — and the boundary
 is the compiler's, not a comment's: the bundle begins with `private`, so a name that is not
 `public fn` in `src/` will not link from a consumer (`'rekha_rd_u16' is private to its file`).
@@ -100,6 +100,10 @@ an advance query measured at 47 ns, so it is pinned rather than shipped.
 - **cmap** formats 4, 12, 13, 6 and 0; the best-ranked valid subtable wins and a broken record is
   skipped rather than fatal; (3,0) symbol faces retry U+00xx at U+F0xx (0.4.0). MEASURED on 92
   system faces against an independent reference: every codepoint U+0000..U+10FFFF identical.
+- **Variation sequences** — cmap format 14 beside that map (1.2.0): `rekha_char_variant_to_glyph`
+  answers the glyph for a base and the selector after it (U+FE0E / U+FE0F, the ideographic
+  U+E0100..E01EF), or `0` when the font lists no such sequence and the base is to be drawn. MEASURED
+  against fontTools and FreeType 2.15.0: 298 fonts, 195,782 listed sequences, 0 mismatched.
 - **Horizontal metrics** — `hhea` / `hmtx`: `rekha_advance_width`, `rekha_char_advance` / `_px` /
   `_fx` (rounded half-up), the line-box fields (0.3.6).
 - **What the font is called** — `name` (0.6.2): family, subfamily, PostScript name, licence and
@@ -255,7 +259,8 @@ call lands in a minor, a fix measured against the font or FreeType in a patch):
 | ~~**1.1.0 / 1.1.1 — the 6.7 line**~~ | **Shipped.** cyrius 6.7.9 and sadish 0.12.0, then 6.7.18 and 0.12.1 — each with `docs/api/surface.txt` byte-identical and every suite's output byte-identical to the release before. |
 | ~~**1.1.2 — the P(-1) audit**~~ | **Shipped.** The first full audit since 0.3.11: three out-of-bounds reads fixed (CFF FDSelect, a short STAT, the WOFF2 `hmtx` transform's `loca`) and 21 MEDIUM, 39 LOW and 6 INFO findings, each fixed with a mutation-checked test, corrected in the docs, or recorded as a divergence from FreeType. `programs/mutate_test.cyr` and `poison_alloc` now run in CI. No surface change. [The dossier](docs/audit/2026-10-30-1.1.2-p-1.md). |
 | ~~**1.1.3 — the 6.7.24 pin**~~ | **Shipped.** cyrius 6.7.24, no surface change and no code change in either bundle. The WOFF2 differential against fontTools is a committed script, `scripts/woff2_diff.py` — 280 host files, 111,732 glyphs, 0 mismatched — which closed the last open filing. |
-| ▶ **1.2.x — the formats still refused or skipped** | `cmap` format 14 variation selectors (1.2.0); the reference differentials in CI (1.2.1); `cmap` 2 / 8 / 10, the Expert charsets and CFF2 FDSelect 4, `kern` format 2. |
+| ~~**1.2.0 — variation selectors**~~ | **Shipped.** `rekha_char_variant_to_glyph`, the first call added since the freeze: `cmap` format 14, default and non-default, refused whole on FreeType's rules — 3,000 deliberately broken tables, refused and kept exactly as FreeType 2.15.0 does. The handle grew 832 → 848 bytes. And a crafted `cmap` that took 52 s to open takes 0.09 s. |
+| ▶ **1.2.x — the formats still refused or skipped** | The reference differentials in CI (1.2.1); `cmap` 2 / 8 / 10, the Expert charsets and CFF2 FDSelect 4, `kern` format 2. |
 | **1.3.x — metrics for composites and variable fonts** | Resolvers beside the O(1) readers — `USE_MY_METRICS`, `gvar` phantom advances, the HVAR rsb map, GPOS kerning that follows the axes (1.3.0); `avar` 2.0's variation store (1.3.1). |
 | **1.4.x — the web containers, completed** | `_why` twins for the container opens, the metadata and private blocks, one inflate per WOFF2 collection (1.4.0); the 1.2 – 1.4 closeout P(-1) (1.4.1). |
 | **1.5.x – 1.9.x — opens on request** | Each waits for a consumer or a decision and keeps its number: opt-in FreeType fallbacks, settable `GETINFO` and an `hdmx` advance (1.5.x), the default face as an `[embed]` profile (1.6), `COLR` v0 + `CPAL` (1.7), consumer-shaped readers (1.8), CFF hinting and `COLR` v1 (1.9). |

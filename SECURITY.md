@@ -31,7 +31,8 @@ CI, not an aspiration:
   instruction defs, 16,384 control values, 4,096 zone points, and runs at most 1,000,000
   instructions per program at a `CALL` depth of 64; a WOFF may inflate at most 1,032:1, a
   WOFF2 exactly what its header declares and never past 64 MB inflated or rebuilt (FreeType's
-  `MAX_SFNT_SIZE`; 1.1.2) (both through sankoch's `*_decompress_capped`). A
+  `MAX_SFNT_SIZE`; 1.1.2) (both through sankoch's `*_decompress_capped`); one
+  `rekha_font_open` validates at most 1,048,576 `cmap` entries more than the table has bytes (1.2.0). A
   tripped cap yields an empty glyph, never a partial one ([ADR 0002](docs/adr/0002-refuse-dont-guess.md)).
   Fan-out was the finding that motivated the budget: a 288-byte font that asked for 96 MB.
 - **Allocation never faults.** Every allocation goes through the consumer's `sd_alloc` hook
@@ -53,6 +54,9 @@ CI, not an aspiration:
 
 ## Evidence
 
+- **1.2.0** ([CHANGELOG](CHANGELOG.md)): a denial of service in **1.1.2 and 1.1.3**, found by the review of
+  the format 14 reader — a 764 KB font whose 65,535 `cmap` records name one table took 52 s to open.
+  Fixed with the `cmap` budget above; no real face's chosen map moved.
 - **1.1.2** ([the P(-1) dossier](docs/audit/2026-10-30-1.1.2-p-1.md)): three out-of-bounds reads
   reachable from a font alone — CFF FDSelect, a short STAT, and the WOFF2 `hmtx` transform reading
   `loca` past its end — plus 21 MEDIUM, 39 LOW and 6 INFO findings. Each is fixed with a

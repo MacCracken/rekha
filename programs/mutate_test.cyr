@@ -9,6 +9,7 @@
 #
 #   cff     an 'OTTO' face: hint operators, every curve operator, local and global subroutines,
 #           all four flexes, seac, a width; legacy kern, name, post, OS/2
+#           (every seed's cmap: a format 4 map and, since 1.2.0, a format 14 table)
 #   cff2    a CFF2 variable face: blend, vsindex, subroutines, hint masks; fvar, avar, HVAR, MVAR
 #   gvar    a TrueType variable face: simple glyphs in every coordinate encoding, composites (offset,
 #           scale, 2x2, point matching, instructions), gvar (shared / private / all points,
@@ -279,11 +280,19 @@ fn tb_hmtx(ng): i64 {
     return mt_end();
 }
 
-# one (3,1) format 4 segment, 'A' + k -> gid 1 + k for `count` characters, and the terminator
+fn hw24(v): i64 {
+    hw8((v >> 16) & 255);
+    return hw16(v & 65535);
+}
+
+# one (3,1) format 4 segment, 'A' + k -> gid 1 + k for `count` characters, and the terminator; then
+# (0,5), a format 14 table (1.2.0): U+FE0E {default 'A'..'B'; 'C' -> 4}, U+FE0F {'A' -> 2, 'D' -> 1,
+# U+1F600 -> 3}, U+E0100 {default 'C' and U+4E00}, its last list the cmap's last bytes
 fn tb_cmap(count): i64 {
     mt_begin(MT_TAG_CMAP);
-    hw16(0); hw16(1);
-    hw16(3); hw16(1); hw32(12);
+    hw16(0); hw16(2);
+    hw16(0); hw16(5); hw32(52);
+    hw16(3); hw16(1); hw32(20);
     hw16(4); hw16(32); hw16(0);
     hw16(4); hw16(4); hw16(1); hw16(0);                    # segCountX2 4, search fields
     hw16(64 + count); hw16(0xFFFF);                      # endCode
@@ -291,6 +300,14 @@ fn tb_cmap(count): i64 {
     hw16(65); hw16(0xFFFF);                              # startCode
     hw16(0 - 64); hw16(1);                               # idDelta
     hw16(0); hw16(0);                                    # idRangeOffset
+    hw16(14); hw32(91); hw32(3);
+    hw24(0xFE0E); hw32(43); hw32(51);
+    hw24(0xFE0F); hw32(0); hw32(60);
+    hw24(0xE0100); hw32(79); hw32(0);
+    hw32(1); hw24(65); hw8(1);
+    hw32(1); hw24(67); hw16(4);
+    hw32(3); hw24(65); hw16(2); hw24(68); hw16(1); hw24(0x1F600); hw16(3);
+    hw32(2); hw24(67); hw8(0); hw24(0x4E00); hw8(0);
     return mt_end();
 }
 
@@ -1793,6 +1810,15 @@ fn main(): i64 {
     var some = MT_MUTANTS / 8;                         # a stored container: its own fields refuse too
     g_sec = "seeds";
     var lcff = seed_cff(g_seed);
+    # ⚠ a refused format 14 seed would be mutated from a table no lookup walks
+    sd_alloc_set(0);
+    var fu = rekha_font_open(g_seed, lcff);
+    check(rekha_char_variant_to_glyph(fu, 66, 0xFE0E), 2);
+    check(rekha_char_variant_to_glyph(fu, 67, 0xFE0E), 4);
+    check(rekha_char_variant_to_glyph(fu, 0x1F600, 0xFE0F), 3);
+    check(rekha_char_variant_to_glyph(fu, 67, 0xE0100), 3);
+    sd_alloc_set(&hb_hook);
+    hb_sentinel(g_which);
     var dcff = mt_draws(MT_SFNT, g_seed, lcff);
     mt_loop("cff", MT_SFNT, lcff, most);
     var l2 = seed_cff2(g_seed);

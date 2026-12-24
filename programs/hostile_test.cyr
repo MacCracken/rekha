@@ -1066,6 +1066,112 @@ fn t_cmap_fmt(): i64 {
     return 0;
 }
 
+# 1.2.0 cmap format 14 at EOF: a (0,5) table that is the file's last bytes, whole and then cut. What
+# this pins is the exact outcome: the whole table answers, the cut one is refused and the base map
+# stands. ⚠ The A/B guard adds little here, MEASURED: its bytes read as characters past U+10FFFF, which
+# a search steps back from the same way under A and B. A read past the file is cmap_uvs_test's guard
+# page to catch. maxp is removed, as above.
+var UV_NONE = 0;                       # the header alone
+var UV_REC = 1;                        # one record, no list
+var UV_DEF = 2;                        # a default list, 'B' .. 'C'
+var UV_MAP = 3;                        # a non-default list, 'B' -> 2, 'C' -> 1
+
+# Install shape `shape` with the cmap cut `cut` bytes short and, when `lie`, its length and count
+# fields left claiming the bytes that are gone. Returns the file's length.
+fn uvs_eof(len0, shape, cut, lie): i64 {
+    var tlen = 10;
+    if (shape != UV_NONE) { tlen = 21; }
+    if (shape == UV_DEF) { tlen = 29; }
+    if (shape == UV_MAP) { tlen = 35; }
+    var b: i64[8];                     # the table is written here first: its tail may be past EOF
+    memset(&b, 0, 64);
+    put_u16(&b, 0, 14);
+    put_u32(&b, 2, tlen - cut * (1 - lie));
+    if (shape != UV_NONE) {
+        put_u32(&b, 6, 1);
+        put_u16(&b, 11, 0xFE0F);       # the selector's low 16 bits; its high byte is 0
+        if (shape == UV_DEF) {
+            put_u32(&b, 13, 21);
+            put_u32(&b, 21, 1);
+            put_u16(&b, 26, 66);
+            store8(&b + 28, 1);
+        }
+        if (shape == UV_MAP) {
+            put_u32(&b, 17, 21);
+            put_u32(&b, 21, 2);
+            put_u16(&b, 26, 66);
+            put_u16(&b, 28, 2);
+            put_u16(&b, 31, 67);
+            put_u16(&b, 33, 1);
+        }
+    }
+    var at = 20 + 32;                  # two encoding records, then the builder's format 4 table
+    fb_build(g_fb);
+    fb_kill(g_fb, HB_E_MAXP);
+    var len = fb_to_eof(g_fb, len0, HB_E_CMAP, at + tlen - cut);
+    memset(g_fb + len0, 0, at + tlen - cut);
+    put_u16(g_fb, len0 + 2, 2);
+    put_u16(g_fb, len0 + 6, 5);
+    put_u32(g_fb, len0 + 8, at);
+    put_u16(g_fb, len0 + 12, 3);
+    put_u16(g_fb, len0 + 14, 1);
+    put_u32(g_fb, len0 + 16, 20);
+    memcpy(g_fb + len0 + 20, g_fb + g_t_cmap + 12, 32);
+    memcpy(g_fb + len0 + at, &b, tlen - cut);
+    return len;
+}
+
+fn t_uvs(): i64 {
+    g_sec = "1.2.0 cmap format 14 at EOF";
+    fb_reset();
+    fb_triangle();
+    fb_triangle();
+    fb_triangle();
+    var len0 = fb_build(g_fb);
+    var f = 0;
+    var shape = 0;
+    while (shape < 4) {
+        # whole: it answers, and the base map beside it does
+        f = hb_corpus(g_fb, uvs_eof(len0, shape, 0, 0));
+        var want = 0;
+        if (shape == UV_DEF) { want = 1; }
+        if (shape == UV_MAP) { want = 2; }
+        check(rekha_char_variant_to_glyph(f, 66, 0xFE0F), want);
+        check(rekha_font_error(f), REKHA_OK);
+        check(rekha_char_variant_to_glyph(f, 68, 0xFE0F), 0);
+        check(rekha_font_error(f), REKHA_OK);
+        check(rekha_char_to_glyph(f, 66), 1);
+        # cut by a byte: refused whether the length field owns up to it or not; the base map stands
+        var lie = 0;
+        while (lie < 2) {
+            f = hb_corpus(g_fb, uvs_eof(len0, shape, 1, lie));
+            check(rekha_char_variant_to_glyph(f, 66, 0xFE0F), 0);
+            check(rekha_font_error(f), REKHA_ERR_BAD_SFNT);
+            check(hb_detail_is(f, "cmap variation sequences"), 1);
+            check(rekha_char_to_glyph(f, 66), 1);
+            lie = lie + 1;
+        }
+        shape = shape + 1;
+    }
+    # counts and offsets that name bytes far past the file
+    var k = 0;
+    while (k < 5) {
+        var len = uvs_eof(len0, UV_MAP, 0, 0);
+        var t = len0 + 52;
+        if (k == 0) { put_u32(g_fb, t + 6, 0xFFFFFFFF); }
+        if (k == 1) { put_u32(g_fb, t + 21, 0xFFFFFFFF); }
+        if (k == 2) { put_u32(g_fb, t + 17, 0xFFFFFFFF); }
+        if (k == 3) { put_u32(g_fb, t + 13, 34); }
+        if (k == 4) { put_u32(g_fb, t + 2, 0xFFFFFFFF); }
+        f = hb_corpus(g_fb, len);
+        check(rekha_char_variant_to_glyph(f, 66, 0xFE0F), 0);
+        check(rekha_font_error(f), REKHA_ERR_BAD_SFNT);
+        check(rekha_char_to_glyph(f, 66), 1);
+        k = k + 1;
+    }
+    return 0;
+}
+
 # R-20: a table overlapping the offset table / directory is invalid; offset == dir_end is allowed.
 fn t_r20(): i64 {
     g_sec = "R-20 directory overlap";
@@ -1545,6 +1651,7 @@ fn main(): i64 {
     t_loca_glyf();
     t_cmap();
     t_cmap_fmt();
+    t_uvs();
     t_r20();
     t_prefix();
     t_pointmatch();

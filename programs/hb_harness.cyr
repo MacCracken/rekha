@@ -392,6 +392,12 @@ fn hb_cp(f, cp): i64 {
     hb_fold(rekha_char_advance(f, cp));
     hb_fold(rekha_char_advance_px(f, cp, 16));
     hb_fold(rekha_char_advance_fx(f, cp, 37));
+    # a variation sequence (1.2.0), under every selector the seeds list and one past their last record
+    hb_fold(rekha_char_variant_to_glyph(f, cp, 0xFE0F));
+    hb_fold(rekha_font_error(f));
+    hb_fold(rekha_char_variant_to_glyph(f, cp, 0xFE0E));
+    hb_fold(rekha_char_variant_to_glyph(f, cp, 0xE0100));
+    hb_fold(rekha_char_variant_to_glyph(f, cp, 0xE0101));
     return 0;
 }
 

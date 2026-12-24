@@ -35,7 +35,7 @@
 # user agent). The metadata and private blocks are validated for position only and not copied.
 # ⚠ ALLOCATION: rekha_woff_sfnt_size allocates 0 B. rekha_font_open_woff's SFNT buffer is ONE
 # sd_alloc(totalSfntSize) and its RekhaFont another (MEASURED under an arena hook: exactly those
-# two, for the embedded face 410,820 + 832 B — REKHA_FONT_SIZE; this said 410,824 + 176 through
+# two, for the embedded face 410,820 + 848 B — REKHA_FONT_SIZE; this said 410,824 + 176 through
 # 1.1.1). sankoch's inflate does not use the sd_alloc seam: MEASURED 448 B on the global heap per
 # rekha_woff_decode (sankoch 2.7.15, 19 tables), flat, not scaling with the font. Like any font,
 # open a WOFF once, outside a per-frame hook.

@@ -38,8 +38,8 @@
 #      maxp >= 6 B, hhea >= 36 B. A shorter table is cached as absent — rekha_font_open.
 #   4. Variable arrays are bounded by their OWN table's declared extent, never merely by `len`:
 #      hmtx metrics by hmtx_len, loca entries by loca_len, glyph spans by glyf_len, cmap records /
-#      the chosen subtable's header and arrays (formats 0 / 4 / 6 / 12 / 13) and the format-4
-#      glyphIdArray index by the cmap extent.
+#      the chosen subtable's header and arrays (formats 0 / 4 / 6 / 12 / 13), the format-4
+#      glyphIdArray index and the format-14 selector records and lists by the cmap extent.
 # ⚠ The glyph bytes inside a span are glyf.cyr's to bound; this file hands out only spans that
 # lie inside glyf.
 
@@ -89,6 +89,11 @@ fn rekha_rd_u32(buf, off): i64 {
     return (hi * 65536) + lo;
 }
 
+# Read a big-endian unsigned 24-bit value (cmap format 14's characters and selectors).
+fn rekha_rd_u24(buf, off): i64 {
+    return (load8(buf + off) * 65536) + rekha_rd_u16(buf, off + 1);
+}
+
 # Read a big-endian signed 16-bit value (glyf coords are i16).
 fn rekha_rd_i16(buf, off): i64 {
     var v = rekha_rd_u16(buf, off);
@@ -108,7 +113,7 @@ fn rekha_rd_i8(buf, off): i64 {
 }
 
 # ================================================================
-# RekhaFont — parsed SFNT handle (REKHA_FONT_SIZE = 832 bytes).
+# RekhaFont — parsed SFNT handle (REKHA_FONT_SIZE = 848 bytes).
 #   +0   data        (ptr — the raw font byte buffer, borrowed not owned)
 #   +8   len         (i64 — byte length of `data`)
 #   +16  sfnt_ver    (i64 — sfntVersion u32; 0x00010000 = TrueType)
@@ -165,6 +170,9 @@ fn rekha_rd_i8(buf, off): i64 {
 #                      and contour maxima, which is what the interpreter's glyph zone is sized by:
 #                      that many points plus the four phantom points, and that many contour ends.
 #                      0 when maxp is not version 1.0. 0.8.1.)
+#   +832 uvs_sub  +840 uvs_n (i64 — the cmap's format 14 subtable, ABSOLUTE offset, and its variation
+#                      selector record count. 0 and 0 = the font has none; 0 and -1 = it has one
+#                      and it was refused at open, which rekha_char_variant_to_glyph reports. 1.2.0.)
 #   +672 err_code  +680 err_detail (i64 — why THIS font's last public call refused, and a static
 #                      cstring naming where. Cleared at the top of every public call that can set
 #                      it, so it describes the LAST call and not the last failure ever. 0.7.0.)
@@ -225,8 +233,8 @@ fn rekha_rd_i8(buf, off): i64 {
 # ================================================================
 
 # @public — the bytes one handle costs: the one sd_alloc of rekha_font_open. ⚠ Frozen by NAME, not
-# by value: it grew 816 → 832 at 0.8.1 and may grow again in a minor release; size by the name.
-public var REKHA_FONT_SIZE = 832;
+# by value: it grew 832 → 848 at 1.2.0 and may grow again in a minor release; size by the name.
+public var REKHA_FONT_SIZE = 848;
 
 fn rekha_font_data(f): i64       { return load64(f); }
 fn rekha_font_len(f): i64        { return load64(f + 8); }
@@ -400,9 +408,10 @@ fn rekha_font_resolve(f): i64 {
     store64(f + 128, rekha_find_table_len(f, REKHA_TAG_CMAP, &c));
     store64(f + 136, load64(&c));
 
+    rekha_cff_resolve(f);                   # clears +176 to the end, then fills what it resolves
     # cmap.cyr's resolver reads cmap_off / cmap_len from the cache just stored and fills +144..+175
+    # ⛔ and +832..+847, so it runs AFTER the clear above (1.2.0).
     rekha_cmap_resolve(f);
-    rekha_cff_resolve(f);                   # +176..+239
     return 0;
 }
 

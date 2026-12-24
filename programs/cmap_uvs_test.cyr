@@ -1,0 +1,830 @@
+# programs/cmap_uvs_test.cyr — RUN test for 1.2.0's variation sequences: cmap format 14 through
+# rekha_char_variant_to_glyph.
+#
+# ⭐ WHAT THIS PINS. A sequence the font lists as DEFAULT answers what rekha_char_to_glyph(base) does,
+# a non-default one its own glyph, and anything else 0 with REKHA_OK — "no such sequence, draw the
+# base". Every rule the table is refused on is tested from BOTH sides: the last value that passes and
+# the first that does not, and a refusal must leave the primary map working.
+# ⭐ THE SEARCHES ARE PROVEN BY EXHAUSTION: group G builds 40 selectors with random lists and compares
+# every codepoint around every entry, under every selector and its neighbours, with a linear walk of
+# the test's own arrays.
+#
+# Base font: maxp @60/6 · cmap @CM with a per-case length, holding a format 6 map ('A'..'Z' and on:
+# U+0041 + i -> gid 1 + i, 100 of them) under (3,1) and the format 14 table under (0,5). The whole
+# buffer is handed to rekha_font_open, so every bound below is the cmap extent's.
+# Exit code = failed checks; each failure prints its number, group, got and want.
+
+include "programs/prelude.cyr"
+include "lib/mmap.cyr"                 # mmap_anon / cyr_munmap, for the guard page
+
+var g_fails = 0;
+var g_n = 0;
+var g_group = "";
+
+var BUF_LEN = 262144;
+var CM = 256;
+var PRIM = 20;                         # the format 6 subtable, from the cmap's start: 10 + 100 * 2 B
+var UVS = 230;                         # the format 14 subtable, from the cmap's start
+var BAD_UVS = "cmap variation sequences";
+
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    var m = "cmap_uvs_test: check failed at #";
+    syscall(1, 2, m, strlen(m));
+    fmt_int_fd(2, g_n);
+    syscall(1, 2, " (", 2);
+    syscall(1, 2, g_group, strlen(g_group));
+    syscall(1, 2, ") got ", 6);
+    fmt_int_fd(2, got);
+    syscall(1, 2, " want ", 6);
+    fmt_int_fd(2, want);
+    syscall(1, 2, "\n", 1);
+    return 1;
+}
+
+fn p8(buf, off, v): i64 {
+    store8(buf + off, v & 255);
+    return 0;
+}
+
+fn p16(buf, off, v): i64 {
+    p8(buf, off, v >> 8);
+    p8(buf, off + 1, v);
+    return 0;
+}
+
+fn p24(buf, off, v): i64 {
+    p8(buf, off, v >> 16);
+    p16(buf, off + 1, v);
+    return 0;
+}
+
+fn p32(buf, off, v): i64 {
+    p16(buf, off, v >> 16);
+    p16(buf, off + 2, v);
+    return 0;
+}
+
+fn dir_entry(buf, ent, tag, off, tlen): i64 {
+    p32(buf, ent, tag);
+    p32(buf, ent + 8, off);
+    p32(buf, ent + 12, tlen);
+    return 0;
+}
+
+# The base font: numGlyphs `ng` and a format 14 subtable of `ulen` bytes at the cmap's end, zeroed
+# but for its format and length. Records are (0,5) then (3,1), the order the spec sorts them in.
+fn base(buf, ng, ulen): i64 {
+    memset(buf, 0, BUF_LEN);
+    p32(buf, 0, 0x00010000);
+    p16(buf, 4, 2);
+    dir_entry(buf, 12, REKHA_TAG_MAXP, 60, 6);
+    dir_entry(buf, 28, REKHA_TAG_CMAP, CM, UVS + ulen);
+    p16(buf, 60 + 4, ng);
+    p16(buf, CM + 2, 2);
+    erec(buf, 0, 0, 5, UVS);
+    erec(buf, 1, 3, 1, PRIM);
+    var s = CM + PRIM;
+    p16(buf, s, 6);
+    p16(buf, s + 2, 210);
+    p16(buf, s + 6, 65);
+    p16(buf, s + 8, 100);
+    var i = 0;
+    while (i < 100) {
+        p16(buf, s + 10 + i * 2, 1 + i);
+        i = i + 1;
+    }
+    p16(buf, CM + UVS, 14);
+    p32(buf, CM + UVS + 2, ulen);
+    return 0;
+}
+
+fn erec(buf, i, plat, enc, off): i64 {
+    var r = CM + 4 + i * 8;
+    p16(buf, r, plat);
+    p16(buf, r + 2, enc);
+    p32(buf, r + 4, off);
+    return 0;
+}
+
+fn cmap_len(buf, n): i64 { return p32(buf, 28 + 12, n); }
+
+# record i of the format 14 table: selector, default list offset, non-default list offset
+fn sel(buf, i, vs, d, nd): i64 {
+    var r = CM + UVS + 10 + i * 11;
+    p24(buf, r, vs);
+    p32(buf, r + 3, d);
+    p32(buf, r + 7, nd);
+    return 0;
+}
+
+fn nsel(buf, n): i64 { return p32(buf, CM + UVS + 6, n); }
+fn cnt(buf, off, n): i64 { return p32(buf, CM + UVS + off, n); }
+
+# entry i of the default list / the non-default list at subtable offset `off`
+fn range(buf, off, i, start, more): i64 {
+    p24(buf, CM + UVS + off + 4 + i * 4, start);
+    p8(buf, CM + UVS + off + 7 + i * 4, more);
+    return 0;
+}
+
+fn mapping(buf, off, i, cp, gid): i64 {
+    p24(buf, CM + UVS + off + 4 + i * 5, cp);
+    p16(buf, CM + UVS + off + 7 + i * 5, gid);
+    return 0;
+}
+
+fn opn(buf): i64 { return rekha_font_open(buf, BUF_LEN); }
+
+fn is_str(d, s): i64 {
+    if (d == 0) { return 0; }
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (load8(d + i) != load8(s + i)) { return 0; }
+        i = i + 1;
+    }
+    return load8(d + i) == 0;
+}
+
+# A sequence that answers `gid` with nothing to report.
+fn seq(f, cp, vs, gid): i64 {
+    check(rekha_char_variant_to_glyph(f, cp, vs), gid);
+    check(rekha_font_error(f), REKHA_OK);
+    return 0;
+}
+
+# A call that refuses with `code` and `detail`.
+fn refuses(f, cp, vs, code, detail): i64 {
+    check(rekha_char_variant_to_glyph(f, cp, vs), 0);
+    check(rekha_font_error(f), code);
+    check(is_str(rekha_font_error_detail(f), detail), 1);
+    return 0;
+}
+
+# The font as it stands in `buf` opens with its format 14 table REFUSED and its primary map intact.
+fn bad(buf): i64 {
+    var f = opn(buf);
+    refuses(f, 65, 0xFE0F, REKHA_ERR_BAD_SFNT, BAD_UVS);
+    check(rekha_char_to_glyph(f, 65), 1);
+    check(rekha_font_error(f), REKHA_OK);
+    return f;
+}
+
+# The font every group starts from: U+FE0E {default 'A'..'C', 'F'; non-default 'D' -> 60},
+# U+FE0F {non-default 'A' -> 50, 'C' -> 51, U+1F600 -> 52}, U+E0100 {default 'Z', U+4E00}.
+#   +10 records (33 B) · +43 list a (2 ranges, 12 B) · +55 list b (1 mapping, 9 B)
+#   +64 list c (3 mappings, 19 B) · +83 list d (2 ranges, 12 B) = 95 B
+var STD_LEN = 95;
+fn std(buf): i64 {
+    base(buf, 200, STD_LEN);
+    nsel(buf, 3);
+    sel(buf, 0, 0xFE0E, 43, 55);
+    sel(buf, 1, 0xFE0F, 0, 64);
+    sel(buf, 2, 0xE0100, 83, 0);
+    cnt(buf, 43, 2);
+    range(buf, 43, 0, 65, 2);
+    range(buf, 43, 1, 70, 0);
+    cnt(buf, 55, 1);
+    mapping(buf, 55, 0, 68, 60);
+    cnt(buf, 64, 3);
+    mapping(buf, 64, 0, 65, 50);
+    mapping(buf, 64, 1, 67, 51);
+    mapping(buf, 64, 2, 0x1F600, 52);
+    cnt(buf, 83, 2);
+    range(buf, 83, 0, 90, 0);
+    range(buf, 83, 1, 0x4E00, 0);
+    return 0;
+}
+
+# ── A) WHAT A SEQUENCE ANSWERS ──────────────
+fn t_answers(buf): i64 {
+    g_group = "A answers";
+    std(buf);
+    var f = opn(buf);
+    seq(f, 65, 0xFE0E, 1);                          # default: the base's own glyph
+    seq(f, 66, 0xFE0E, 2);
+    seq(f, 67, 0xFE0E, 3);                          # start + additionalCount is inside
+    seq(f, 68, 0xFE0E, 60);                         # past the range, in the non-default list
+    seq(f, 64, 0xFE0E, 0);
+    seq(f, 69, 0xFE0E, 0);                          # in neither, between two ranges
+    seq(f, 70, 0xFE0E, 6);
+    seq(f, 71, 0xFE0E, 0);
+    seq(f, 65, 0xFE0F, 50);                         # the same base, another selector
+    seq(f, 66, 0xFE0F, 0);                          # between two mappings
+    seq(f, 67, 0xFE0F, 51);
+    seq(f, 0x1F600, 0xFE0F, 52);                    # a base the primary map does not reach
+    check(rekha_char_to_glyph(f, 0x1F600), 0);
+    seq(f, 0x1F5FF, 0xFE0F, 0);
+    seq(f, 0x1F601, 0xFE0F, 0);
+    seq(f, 90, 0xE0100, 26);
+    seq(f, 0x4E00, 0xE0100, 0);                     # default, and the primary map has no such base
+    seq(f, 65, 0xE0100, 0);
+    seq(f, 65, 0xFE0D, 0);                          # a selector before, between and after the records
+    seq(f, 65, 0xFE10, 0);
+    seq(f, 65, 0xE00FF, 0);
+    seq(f, 65, 0xE0101, 0);
+    seq(f, 65, 0, 0);
+    seq(f, 65, 65, 0);                              # not a selector at all: the font's list decides
+    seq(f, 0, 0xFE0F, 0);
+    seq(f, 0x10FFFF, 0x10FFFF, 0);
+    # ⛔ a base in BOTH lists is DEFAULT: FreeType and HarfBuzz both ask the default list first
+    mapping(buf, 55, 0, 66, 60);
+    f = opn(buf);
+    seq(f, 66, 0xFE0E, 2);
+    seq(f, 68, 0xFE0E, 0);
+    # a mapping to gid 0 reads as "no such sequence"
+    std(buf);
+    mapping(buf, 64, 0, 65, 0);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    # selector records with no list, and a table with no records, are valid and list nothing
+    std(buf);
+    sel(buf, 1, 0xFE0F, 0, 0);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    seq(f, 65, 0xFE0E, 1);
+    nsel(buf, 0);
+    f = opn(buf);
+    seq(f, 65, 0xFE0E, 0);
+    # empty lists
+    std(buf);
+    cnt(buf, 43, 0);
+    cnt(buf, 64, 0);
+    f = opn(buf);
+    seq(f, 65, 0xFE0E, 0);
+    seq(f, 68, 0xFE0E, 60);
+    seq(f, 65, 0xFE0F, 0);
+    # a range of 256, the most additionalCount can say
+    std(buf);
+    range(buf, 83, 0, 65, 255);
+    f = opn(buf);
+    seq(f, 65, 0xE0100, 1);
+    seq(f, 164, 0xE0100, 100);
+    seq(f, 320, 0xE0100, 0);                        # inside the range; the base is unmapped
+    seq(f, 321, 0xE0100, 0);
+    return 0;
+}
+
+# ── B) WHAT THE CALL REFUSES, AND WHAT IT SAYS ──────────────
+fn t_errors(buf): i64 {
+    g_group = "B errors";
+    check(rekha_char_variant_to_glyph(0, 65, 0xFE0F), 0);
+    std(buf);
+    var f = opn(buf);
+    refuses(f, 0 - 1, 0xFE0F, REKHA_ERR_OTHER, "codepoint");
+    refuses(f, 0x110000, 0xFE0F, REKHA_ERR_OTHER, "codepoint");
+    refuses(f, 65, 0 - 1, REKHA_ERR_OTHER, "variation selector");
+    refuses(f, 65, 0x110000, REKHA_ERR_OTHER, "variation selector");
+    seq(f, 65, 0xFE0F, 50);                         # and the next good call clears it
+    # a glyph id at and past numGlyphs, in the non-default list and behind a default sequence
+    mapping(buf, 64, 0, 65, 199);
+    mapping(buf, 64, 1, 67, 200);
+    p16(buf, CM + PRIM + 10, 200);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 199);
+    refuses(f, 67, 0xFE0F, REKHA_ERR_BAD_SFNT, "cmap glyph id");
+    refuses(f, 65, 0xFE0E, REKHA_ERR_BAD_SFNT, "cmap glyph id");
+    # no maxp: any u16 is an id
+    mapping(buf, 64, 1, 67, 65535);
+    p32(buf, 12, 0x7A7A7A7A);
+    f = opn(buf);
+    seq(f, 67, 0xFE0F, 65535);
+    # no format 14 table: an answer, not an error
+    std(buf);
+    p16(buf, CM + UVS, 13);
+    p32(buf, CM + UVS + 12, 0);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    # ... and with no primary map either, there is nothing to fall back to
+    p16(buf, CM + PRIM, 99);
+    f = opn(buf);
+    refuses(f, 65, 0xFE0F, REKHA_ERR_NO_TABLE, "cmap");
+    p32(buf, 28, 0x7A7A7A7A);                       # no cmap at all
+    f = opn(buf);
+    refuses(f, 65, 0xFE0F, REKHA_ERR_NO_TABLE, "cmap");
+    # sequences without a primary map: the non-default list still answers, a default one cannot
+    std(buf);
+    p16(buf, CM + PRIM, 99);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 50);
+    refuses(f, 65, 0xFE0E, REKHA_ERR_NO_TABLE, "cmap");
+    return 0;
+}
+
+# ── C) EXTENT: each bound at its last good value and one past it ──────────────
+fn t_extent(buf): i64 {
+    g_group = "C extent";
+    var f = 0;
+    # the declared length fits the cmap extent exactly, then by one byte not
+    std(buf);
+    cmap_len(buf, UVS + STD_LEN - 1);
+    bad(buf);
+    # a length one byte past the extent, every record and list still inside it
+    std(buf);
+    p32(buf, CM + UVS + 2, STD_LEN + 1);
+    bad(buf);
+    cmap_len(buf, UVS + STD_LEN + 1);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 50);
+    # a length under the header, and one that cuts the last record
+    std(buf);
+    p32(buf, CM + UVS + 2, 9);
+    bad(buf);
+    std(buf);
+    nsel(buf, 0);
+    p32(buf, CM + UVS + 2, 10);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    std(buf);
+    p32(buf, CM + UVS + 2, 42);
+    bad(buf);
+    nsel(buf, 0xFFFFFFFF);
+    bad(buf);
+    p32(buf, CM + UVS + 2, 0xFFFFFFFF);
+    bad(buf);
+    # three records that name no list: 43 bytes hold them, 42 do not, though the extent has room
+    std(buf);
+    sel(buf, 0, 0xFE0E, 0, 0);
+    sel(buf, 1, 0xFE0F, 0, 0);
+    sel(buf, 2, 0xE0100, 0, 0);
+    p32(buf, CM + UVS + 2, 43);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    p32(buf, CM + UVS + 2, 42);
+    bad(buf);
+    # the header at the extent's end: 10 bytes, then 9
+    base(buf, 200, 10);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    cmap_len(buf, UVS + 9);
+    bad(buf);
+    cmap_len(buf, UVS + 2);
+    bad(buf);
+    # a format field cut in half is no format 14 table
+    cmap_len(buf, UVS + 1);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    # a list offset at the declared length's last byte (its count then leaves the extent) and past it
+    std(buf);
+    sel(buf, 1, 0xFE0F, 0, STD_LEN);
+    bad(buf);
+    sel(buf, 1, 0xFE0F, 0, 0xFFFFFFFF);
+    bad(buf);
+    sel(buf, 1, 0xFE0F, 0, STD_LEN - 1);
+    bad(buf);
+    sel(buf, 1, 0xFE0F, STD_LEN, 0);
+    bad(buf);
+    # ... and with an extent that runs on, it is the declared length alone that refuses the offset
+    std(buf);
+    cmap_len(buf, UVS + STD_LEN + 40);
+    sel(buf, 1, 0xFE0F, 0, STD_LEN);
+    bad(buf);
+    sel(buf, 1, 0xFE0F, STD_LEN, 0);
+    bad(buf);
+    p32(buf, CM + UVS + 2, STD_LEN + 1);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    # a list's count field ending on the extent, then a byte past it
+    std(buf);
+    sel(buf, 1, 0xFE0F, 0, STD_LEN - 4);
+    cnt(buf, STD_LEN - 4, 0);
+    sel(buf, 2, 0xE0100, 0, 0);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    seq(f, 65, 0xFE0E, 1);
+    sel(buf, 1, 0xFE0F, 0, STD_LEN - 3);
+    bad(buf);
+    # the last list (d, default) one entry too long; then as the non-default list
+    std(buf);
+    cnt(buf, 83, 3);
+    bad(buf);
+    cnt(buf, 83, 0xFFFFFFFF);
+    bad(buf);
+    base(buf, 200, 35);                             # one record, one list of two mappings: 21 + 14
+    nsel(buf, 1);
+    sel(buf, 0, 0xFE0F, 0, 21);
+    cnt(buf, 21, 2);
+    mapping(buf, 21, 0, 65, 50);
+    mapping(buf, 21, 1, 66, 51);
+    f = opn(buf);
+    seq(f, 66, 0xFE0F, 51);
+    cmap_len(buf, UVS + 34);
+    p32(buf, CM + UVS + 2, 34);
+    bad(buf);
+    # ⚠ a list may run past the DECLARED length while it stays in the cmap extent, as FreeType reads it
+    cmap_len(buf, UVS + 35);
+    p32(buf, CM + UVS + 2, 22);
+    f = opn(buf);
+    seq(f, 66, 0xFE0F, 51);
+    return 0;
+}
+
+# ── D) ORDER AND RANGE: a list out of order cannot be searched ──────────────
+fn t_order(buf): i64 {
+    g_group = "D order";
+    var f = 0;
+    std(buf);
+    sel(buf, 0, 0, 43, 55);                         # selector 0
+    bad(buf);
+    sel(buf, 0, 1, 43, 55);
+    f = opn(buf);
+    seq(f, 65, 1, 1);
+    std(buf);
+    sel(buf, 1, 0xFE0E, 0, 64);                     # a repeated selector
+    bad(buf);
+    sel(buf, 1, 0xFE0D, 0, 64);
+    bad(buf);
+    std(buf);
+    range(buf, 43, 1, 68, 0);                       # the range right after A..C, then one inside it
+    f = opn(buf);
+    seq(f, 68, 0xFE0E, 4);
+    range(buf, 43, 1, 67, 0);
+    bad(buf);
+    std(buf);
+    mapping(buf, 64, 1, 66, 51);                    # adjacent, equal, descending mappings
+    f = opn(buf);
+    seq(f, 66, 0xFE0F, 51);
+    mapping(buf, 64, 1, 65, 51);
+    bad(buf);
+    mapping(buf, 64, 1, 64, 51);
+    bad(buf);
+    std(buf);
+    range(buf, 83, 1, 0x10FFFE, 1);                 # up to U+10FFFF, then past it
+    f = opn(buf);
+    seq(f, 0x10FFFF, 0xE0100, 0);
+    range(buf, 83, 1, 0x10FFFE, 2);
+    bad(buf);
+    std(buf);
+    mapping(buf, 64, 2, 0x10FFFF, 52);
+    f = opn(buf);
+    seq(f, 0x10FFFF, 0xFE0F, 52);
+    mapping(buf, 64, 2, 0x110000, 52);
+    bad(buf);
+    return 0;
+}
+
+# ── E) WHICH RECORD IS READ ──────────────
+fn t_records(buf): i64 {
+    g_group = "E records";
+    var f = 0;
+    # a format 14 table under any other record is not one: not (0,3), (0,4), (3,1) nor (3,10)
+    var k = 0;
+    while (k < 4) {
+        std(buf);
+        if (k == 0) { erec(buf, 0, 0, 3, UVS); }
+        if (k == 1) { erec(buf, 0, 0, 4, UVS); }
+        if (k == 2) { erec(buf, 0, 3, 1, UVS); }
+        if (k == 3) { erec(buf, 0, 3, 10, UVS); }
+        f = opn(buf);
+        seq(f, 65, 0xFE0F, 0);
+        check(rekha_char_to_glyph(f, 65), 1);       # and never the primary map
+        k = k + 1;
+    }
+    # the record's place does not matter
+    std(buf);
+    erec(buf, 0, 3, 1, PRIM);
+    erec(buf, 1, 0, 5, UVS);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 50);
+    check(rekha_char_to_glyph(f, 65), 1);
+    # (0,5) over a format 6 table: neither a primary map nor sequences; a later (0,5) is read
+    std(buf);
+    erec(buf, 0, 0, 5, PRIM);
+    erec(buf, 1, 0, 5, UVS);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 50);
+    refuses(f, 65, 0xFE0E, REKHA_ERR_NO_TABLE, "cmap");
+    # ⛔ the first VALID format 14 table is the one read: A lists <A, FE0F> -> 50, B -> 77
+    std(buf);
+    memcpy(buf + CM + 5000, buf + CM + PRIM, 210);  # first: the third record overwrites PRIM's start
+    memcpy(buf + CM + 3000, buf + CM + UVS, STD_LEN);
+    memcpy(buf + CM + 4000, buf + CM + UVS, STD_LEN);
+    p16(buf, CM + 4000 + 64 + 7, 77);
+    p16(buf, CM + 2, 3);
+    erec(buf, 0, 0, 5, 3000);
+    erec(buf, 1, 0, 5, 4000);
+    erec(buf, 2, 3, 1, 5000);
+    cmap_len(buf, 6000);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 50);
+    p24(buf, CM + 4000 + 10, 0);                    # B broken (its first selector is 0): still A
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 50);
+    p24(buf, CM + 3000 + 10, 0);                    # both broken: refused, and said so
+    bad(buf);
+    p24(buf, CM + 4000 + 10, 0xFE0E);               # A broken, B sound: B
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 77);
+    # a record whose offset leaves the cmap is no table
+    std(buf);
+    erec(buf, 0, 0, 5, 0xFFFFFFFE);
+    f = opn(buf);
+    seq(f, 65, 0xFE0F, 0);
+    # a symbol map: a default sequence takes the same U+F000 retry the base does
+    std(buf);
+    erec(buf, 1, 3, 0, PRIM);
+    p16(buf, CM + PRIM + 6, 0xF041);
+    f = opn(buf);
+    seq(f, 65, 0xFE0E, rekha_char_to_glyph(f, 65));
+    check(rekha_char_to_glyph(f, 65), 1);
+    return 0;
+}
+
+# ── F) THE BUDGET: records may share a list, within REKHA_CMAP_WALK + the cmap's length ─────────
+# `n` records all naming one default list of `m` ranges.
+fn sharing(buf, n, m): i64 {
+    var list = 10 + n * 11;
+    base(buf, 200, list + 4 + m * 4);
+    nsel(buf, n);
+    cnt(buf, list, m);
+    var i = 0;
+    while (i < n) {
+        sel(buf, i, 0xE0100 + i, list, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < m) {
+        range(buf, list, i, 65 + i * 2, 0);
+        i = i + 1;
+    }
+    return list + 4 + m * 4;
+}
+
+fn t_budget(buf): i64 {
+    g_group = "F budget";
+    var f = 0;
+    # what hb-subset writes when every selector has the same list: one list, many records. 240 x 14 is
+    # 3,360 entries in a 2,710-byte table
+    check(sharing(buf, 240, 14), 2710);
+    f = opn(buf);
+    seq(f, 65, 0xE0100, 1);
+    seq(f, 91, 0xE01EF, 27);
+    seq(f, 92, 0xE01EF, 0);
+    # to the entry: 104 records over one list of 10,499 ranges read 104 + 104 x 10,499 = 1,092,000. The
+    # cmap is 230 + 43,154 bytes and the allowance 1,048,576 more, which is 40 short: with 40 bytes of
+    # padding after the table it is read, with 39 it is refused.
+    var tlen = sharing(buf, 104, 10499);
+    check(tlen, 43154);
+    check(104 + 104 * 10499 - (UVS + tlen + 1048576), 40);
+    cmap_len(buf, UVS + tlen + 40);
+    f = opn(buf);
+    seq(f, 65, 0xE0167, 1);
+    cmap_len(buf, UVS + tlen + 39);
+    f = opn(buf);
+    refuses(f, 65, 0xE0100, REKHA_ERR_BAD_SFNT, BAD_UVS);
+    check(rekha_char_to_glyph(f, 65), 1);
+    # ⛔ ONE allowance for the whole open, not one per (0,5) record. Two copies of a table of 101 records
+    # over 6,000 ranges, 606,101 to read: the first is refused at its LAST selector, after 600,101, and
+    # leaves too little for the sound second. Refused at its first selector instead, it leaves enough.
+    tlen = sharing(buf, 101, 6000);
+    var second = UVS + tlen;
+    var prim = second + tlen;
+    memcpy(buf + CM + second, buf + CM + UVS, tlen);
+    memcpy(buf + CM + prim, buf + CM + PRIM, 210);
+    p16(buf, CM + 2, 3);
+    erec(buf, 1, 0, 5, second);
+    erec(buf, 2, 3, 1, prim);
+    cmap_len(buf, prim + 210);
+    p24(buf, CM + UVS + 10 + 100 * 11, 1);
+    f = opn(buf);
+    refuses(f, 65, 0xE0100, REKHA_ERR_BAD_SFNT, BAD_UVS);
+    check(rekha_char_to_glyph(f, 65), 1);
+    p24(buf, CM + UVS + 10, 0);
+    f = opn(buf);
+    seq(f, 65, 0xE0164, 1);
+    return 0;
+}
+
+# ── G) THE SEARCHES, BY EXHAUSTION ──────────────
+var NS = 40;
+var g_seed = 0;
+var g_vs = 0;                          # i64[NS]
+var g_nd = 0;                          # i64[NS]: ranges; mappings
+var g_nm = 0;
+var g_rs = 0;                          # i64[NS * 64]: range starts, extra counts, mapping cps, gids
+var g_rc = 0;
+var g_ms = 0;
+var g_mg = 0;
+
+fn rnd(n): i64 {
+    g_seed = (g_seed * 6364136223846793005 + 1442695040888963407) & 0x7FFFFFFFFFFFFFFF;
+    return (g_seed >> 33) % n;
+}
+
+# the reference: a linear walk of the arrays the table was written from. Unlisted = -1.
+fn ref_seq(f, cp, vs): i64 {
+    var s = 0;
+    while (s < NS) {
+        if (load64(g_vs + s * 8) == vs) {
+            var i = 0;
+            while (i < load64(g_nd + s * 8)) {
+                var a = load64(g_rs + (s * 64 + i) * 8);
+                if (cp >= a && cp <= a + load64(g_rc + (s * 64 + i) * 8)) { return rekha_char_to_glyph(f, cp); }
+                i = i + 1;
+            }
+            i = 0;
+            while (i < load64(g_nm + s * 8)) {
+                if (load64(g_ms + (s * 64 + i) * 8) == cp) { return load64(g_mg + (s * 64 + i) * 8); }
+                i = i + 1;
+            }
+            return 0;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+fn t_parity(buf): i64 {
+    g_group = "G parity";
+    g_vs = alloc(NS * 8);
+    g_nd = alloc(NS * 8);
+    g_nm = alloc(NS * 8);
+    g_rs = alloc(NS * 64 * 8);
+    g_rc = alloc(NS * 64 * 8);
+    g_ms = alloc(NS * 64 * 8);
+    g_mg = alloc(NS * 64 * 8);
+    g_seed = 20261224;
+    base(buf, 60000, 0);
+    nsel(buf, NS);
+    var at = 10 + NS * 11;
+    var vs = 0;
+    var s = 0;
+    while (s < NS) {
+        vs = vs + 1 + rnd(3) * rnd(9);              # adjacent and gapped selectors
+        store64(g_vs + s * 8, vs);
+        var nd = rnd(33);
+        var nm = rnd(33);
+        if (rnd(6) == 0) { nd = 0; }
+        if (rnd(6) == 0) { nm = 0; }
+        store64(g_nd + s * 8, nd);
+        store64(g_nm + s * 8, nm);
+        var d = 0;
+        var nonedef = 0;
+        var cp = 0;
+        var i = 0;
+        if (nd > 0) {
+            d = at;
+            cnt(buf, d, nd);
+            while (i < nd) {
+                cp = cp + rnd(12);                  # 0 = a range that starts where the last one ended
+                var more = rnd(5) * rnd(4);
+                range(buf, d, i, cp, more);
+                store64(g_rs + (s * 64 + i) * 8, cp);
+                store64(g_rc + (s * 64 + i) * 8, more);
+                cp = cp + more + 1;
+                i = i + 1;
+            }
+            at = at + 4 + nd * 4;
+        }
+        if (nm > 0) {
+            nonedef = at;
+            cnt(buf, nonedef, nm);
+            cp = 0;
+            i = 0;
+            while (i < nm) {
+                cp = cp + 1 + rnd(20);
+                var gid = 1 + rnd(59999);
+                mapping(buf, nonedef, i, cp, gid);
+                store64(g_ms + (s * 64 + i) * 8, cp);
+                store64(g_mg + (s * 64 + i) * 8, gid);
+                i = i + 1;
+            }
+            at = at + 4 + nm * 5;
+        }
+        sel(buf, s, vs, d, nonedef);
+        s = s + 1;
+    }
+    p32(buf, CM + UVS + 2, at);
+    cmap_len(buf, UVS + at);
+    var f = opn(buf);
+    var wrong = 0;
+    var listed = 0;
+    var v = 0;
+    while (v <= vs + 2) {
+        var c = 0;
+        while (c < 800) {
+            var want = ref_seq(f, c, v);
+            if (rekha_char_variant_to_glyph(f, c, v) != want) { wrong = wrong + 1; }
+            if (rekha_font_error(f) != REKHA_OK) { wrong = wrong + 1; }
+            if (want != 0) { listed = listed + 1; }
+            c = c + 1;
+        }
+        v = v + 1;
+    }
+    check(wrong, 0);
+    check(listed > 1000, 1);                        # the comparison is not vacuous
+    return listed;
+}
+
+# ── H) A GUARD PAGE: no read past the file, whatever the answer ──────────────
+# ⭐ WHY. Several of the reader's bounds only protect the READ: without them the bytes past the end
+# are read and then refused by the next rule, so no answer, and no A/B differential, can show one
+# missing. Here the font's last byte is the last byte of a mapped page and the next page is unmapped:
+# a read past it kills the suite.
+fn t_guard(buf): i64 {
+    g_group = "H guard page";
+    var map = mmap_anon(8192);
+    check(map > 0, 1);
+    if (map <= 0) { return 0; }
+    check(cyr_munmap(map + 4096, 4096), 0);
+    var cut = 0;
+    while (cut <= STD_LEN) {
+        var own = 0;
+        while (own < 2) {                           # the length field as it was, then as it now is
+            std(buf);
+            cmap_len(buf, UVS + cut);
+            if (own == 1) { p32(buf, CM + UVS + 2, cut); }
+            var len = CM + UVS + cut;
+            var at = map + 4096 - len;
+            memcpy(at, buf, len);
+            var f = rekha_font_open(at, len);
+            var code = REKHA_ERR_BAD_SFNT;
+            if (cut < 2) { code = REKHA_OK; }       # not even a format: no such table
+            if (cut == STD_LEN) { code = REKHA_OK; }
+            var vs = 0xFE0E;
+            while (vs <= 0xFE0F) {
+                var cp = 60;
+                while (cp < 75) {
+                    rekha_char_variant_to_glyph(f, cp, vs);
+                    if (rekha_font_error(f) != code) { check(rekha_font_error(f), code); }
+                    cp = cp + 1;
+                }
+                vs = vs + 1;
+            }
+            rekha_char_variant_to_glyph(f, 0x4E01, 0xE0100);
+            check(rekha_font_error(f), code);
+            check(rekha_char_to_glyph(f, 65), 1);
+            own = own + 1;
+        }
+        cut = cut + 1;
+    }
+    # ⛔ THE BYTES CHANGE AFTER THE OPEN (a mapped file does): unsupported, but sfnt.cyr promises that no
+    # read leaves the buffer. Each list offset, then each count, becomes as large as its field allows.
+    var k = 0;
+    while (k < 4) {
+        std(buf);
+        var whole = CM + UVS + STD_LEN;
+        var p = map + 4096 - whole;
+        memcpy(p, buf, whole);
+        var g = rekha_font_open(p, whole);
+        seq(g, 65, 0xFE0E, 1);
+        seq(g, 65, 0xFE0F, 50);
+        var t = CM + UVS;
+        if (k == 0) { p32(p, t + 10 + 3, 0xFFFFFFFF); }      # U+FE0E's default list
+        if (k == 1) { p32(p, t + 21 + 7, 0xFFFFFFFF); }      # U+FE0F's non-default list
+        if (k == 2) { p32(p, t + 43, 0xFFFFFFFF); }
+        if (k == 3) { p32(p, t + 64, 0xFFFFFFFF); }
+        if (k == 0 || k == 2) { refuses(g, 65, 0xFE0E, REKHA_ERR_BAD_SFNT, BAD_UVS); }
+        if (k == 1 || k == 3) { refuses(g, 65, 0xFE0F, REKHA_ERR_BAD_SFNT, BAD_UVS); }
+        k = k + 1;
+    }
+    cyr_munmap(map, 4096);
+    return 0;
+}
+
+# ── I) COST: an open is still one block, a lookup none ──────────────
+fn t_alloc(buf): i64 {
+    g_group = "I alloc";
+    std(buf);
+    var a = alloc_used();
+    var f = opn(buf);
+    check(alloc_used() - a, REKHA_FONT_SIZE);
+    a = alloc_used();
+    var k = 0;
+    while (k < 1000) {
+        rekha_char_variant_to_glyph(f, 60 + k, 0xFE0E);
+        rekha_char_variant_to_glyph(f, 60 + k, 0xFE0F);
+        k = k + 1;
+    }
+    check(alloc_used() - a, 0);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    var buf = alloc(BUF_LEN);
+    t_answers(buf);
+    t_errors(buf);
+    t_extent(buf);
+    t_order(buf);
+    t_records(buf);
+    t_budget(buf);
+    var listed = t_parity(buf);
+    t_guard(buf);
+    t_alloc(buf);
+    if (g_fails == 0) {
+        var ok = "cmap_uvs_test: PASS (format 14: lists, refusals, records, budget, guard page, parity over ";
+        syscall(1, 1, ok, strlen(ok));
+        fmt_int(listed);
+        syscall(1, 1, " listed sequences; ", 19);
+        fmt_int(g_n);
+        syscall(1, 1, " checks)\n", 9);
+    }
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

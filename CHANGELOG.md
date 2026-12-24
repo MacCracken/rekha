@@ -5,6 +5,91 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-24 — variation selectors
+
+The first call added since the 0.9.0 freeze, and a denial of service closed: a crafted 764 KB font took
+52 s to open on 1.1.2 and 1.1.3. Nothing else on the surface moved: 178 → **179**
+public functions, the same 72 constants, one of them with a new value (`REKHA_FONT_SIZE`). Moving from
+1.1.3 is a tag change; a consumer that sized a handle by the number 832 instead of the name must not.
+
+### Added — `rekha_char_variant_to_glyph(font, cp, vs)`
+
+- **`cmap` format 14, Unicode Variation Sequences**, read beside the primary map. A sequence the font
+  lists as default answers what `rekha_char_to_glyph(font, cp)` does; a non-default one its own glyph;
+  a base in both lists is default. Until now U+FE0E / U+FE0F and the ideographic selectors could only be
+  mapped as characters, and drew the base followed by `.notdef`'s box.
+- ⭐ **`0` with `REKHA_OK` = the font has no such sequence**: draw the base, never the selector. The
+  refusals are told apart from it: a `cp` or `vs` outside U+0000..U+10FFFF, a listed glyph id past
+  `maxp.numGlyphs`, a malformed table (`REKHA_ERR_BAD_SFNT`, "cmap variation sequences"), no map at all.
+- **A malformed table is refused whole**, at open, on the rules of FreeType's `tt_cmap14_validate`: the
+  lookups are binary searches, and a list out of order cannot be searched. The primary map is unaffected.
+  With several (0,5) records the first valid table is read, as FreeType does.
+- ⛔ **One rule FreeType does not have**: its selector records and list entries come out of the open's one
+  allowance, below. Selector records may share a list, so 11 bytes buy another walk over all of it. The
+  largest table measured (Noto Sans CJK JP) needs 6,417 of 1,048,576.
+- `RekhaFont` caches the subtable and its record count: **`REKHA_FONT_SIZE` 832 → 848**, still one
+  allocation per open. `rekha_cmap_resolve` now runs after `rekha_cff_resolve`, which clears the handle
+  from +176 to its end.
+
+### Security — `rekha_font_open` was quadratic in a hostile `cmap`
+
+- ⛔ **1.1.2 and 1.1.3.** 1.1.2's audit made a format 12 / 13 table prove its groups in order and a format 4
+  table its segments, and did it for every encoding record; records may name the same table. **65,535
+  records on one format 12 table of 20,000 groups, a 764 KB file, took 51.9 s to open on 1.1.3; 0.09 s
+  now.** 1.1.1 and older validate a record in constant time.
+- One open now walks at most **1,048,576 + the `cmap`'s length** in groups, segments, selector records and
+  list entries, over all records together. A subtable past that is not taken: an earlier choice stands,
+  and with none the font has no usable map (`REKHA_ERR_NO_TABLE`, "cmap"). Subtables that share nothing
+  always fit. A record that is no Unicode map, or ranks below the one already held, is not walked at all.
+- **No font's chosen map moved**: 2,171 real faces and 40,000 random or damaged `cmap`s pick the same
+  subtable as 1.1.3 and answer the same over 1,202 sampled characters each. The real face that needs most
+  of the allowance, Noto Sans CJK JP, needs 3% of it.
+
+### Measured
+
+- **Against fontTools 4.69.1 and FreeType 2.15.0**, by the new `scripts/uvs_diff.py`:
+
+  | fonts | | listed sequences | questions | mismatched |
+  |---|---|---|---|---|
+  | installed, plus Noto Sans / Serif CJK JP and Noto Sans Math | 238 | 29,860 | 207,768 | **0** |
+  | compiled by fontTools from random sequences, half of them rewritten to share lists | 60 | 165,922 | 565,942 | **0** |
+  | those, with their format 14 table overwritten | 3,000 | | 1,466,800 | **0** — 2,584 refused by both, 416 kept by both |
+
+  A question is a listed sequence, its neighbour in character or in selector, or a mapped character
+  under each selector. The host's own 235 faces list one sequence each; the CJK faces are what makes the
+  installed set worth asking.
+- **No sound host font is refused**: all 235 distinct host files with a format 14 table, and the three
+  Noto faces, pass every rule; none shares a list.
+
+### Tests
+
+- `programs/cmap_uvs_test.cyr` (755 checks): every rule from both sides, 40 random selectors against a
+  linear walk of the test's own arrays, the cap to the entry, and a **guard page** — the font's last
+  byte is the last of a mapped page, so a missing bound that protects only the read, which no answer and
+  no A/B differential can show, kills the suite. 
+  **47 checks of the reader and the allowance removed or broken one at a time: 47 caught.**
+- `programs/cmap_fmt_test.cyr` (118 checks) pins the open's allowance to the entry for formats 4, 12 and
+  14, counted and never timed.
+- `hostile_test` (580 → 681 checks) ends a file with each shape of format 14 table, whole and cut;
+  the shared sweep asks four selectors for every codepoint it samples; and every `mutate_test` seed's `cmap`
+  carries the table: 7,000 mutants, 0 A/B differences.
+- **The reader's own adversarial review**, which the roadmap asks of every new table reader, changed it
+  three times before release. The cap was first one entry per byte of table, and refused sound fonts
+  `hb-subset` writes (16 selectors sharing 20 ranges). A broken first (0,5) table hid a sound second one.
+  And a lookup trusted the list offsets and counts bounded at open, so font bytes changed under a live
+  handle could send it outside the buffer: it now bounds them again, and answers "cmap variation
+  sequences". Each has a test. No read outside the font and no wrong answer on a sound table was found.
+- 37 suites × DCE off and on: 76 runs with the smoke, all pass; every suite 1.2.0 does not touch prints
+  what it printed at 1.1.3. Coverage: 475 of 475 functions entered.
+- **Consumers stay on 6.6.6+**: a scratch consumer on cyrius 6.6.6 and sadish 0.11.2 builds both bundles
+  and gets glyph 62025 for <U+8FBB, U+E0100> in Noto Sans CJK JP, 40043 for the base; an internal is refused.
+
+### Fixed — documentation
+
+- `src/woff.cyr`'s note on what a WOFF open allocates follows the handle's new size.
+- `docs/api/README.md` said the WOFF bundle opens with two stdlib leaves; it has been one, `sankoch`,
+  since 1.1.0.
+
 ## [1.1.3] - 2026-12-24 — the 6.7.24 pin
 
 A patch release: the toolchain pin moves **6.7.18 → 6.7.24**, and the last open filing closes. **No
