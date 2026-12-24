@@ -5,6 +5,71 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.2] - 2026-12-24 — two answers no reference gives
+
+Two wrong answers fixed, both found by 1.2.1's comparisons. No surface change: `docs/api/surface.txt` is
+byte-identical to 1.2.1's.
+
+⚠ **Drawn glyphs move.** A TrueType glyph whose `hmtx` side bearing is not its outline's `xMin` is now drawn
+where the bearing says, so an image of one made with 1.2.1 will not match. On the development host that is
+1,421,745 of 34,365,623 outlines, in 1,732 of 1,750 `glyf` faces, by **one font unit** each. The embedded
+Liberation Sans has no such glyph: nothing drawn from it changes. CFF outlines are not affected.
+
+⚠ **A font built by hand for a test may need its bearings filled in.** One with an `hmtx` of zeros and an outline
+that does not start at 0 is now drawn at 0. dhancha's `programs/text_arena_test.cyr` has one: its `A` and `B`
+need bearings of 10 and 100 when it moves here from 1.1.2, and then it prints what it prints now. Its other two
+text suites, and crab's, answer the same on both.
+
+### Fixed
+
+- **An outline sits where its side bearing puts it.** A `glyf` record's coordinates do not say where the
+  glyph's origin is; `hmtx` does. FreeType, HarfBuzz and fontTools slide the outline by `bearing − xMin`, and so
+  did `rekha_hint_glyph`; `rekha_load_glyph`, and every path made from it, did not. The rules are FreeType's:
+  - a composite is placed by its own bearing, or by that of its last `USE_MY_METRICS` component; components are
+    not slid one by one;
+  - the bearing is `hmtx`'s own, without `HVAR`'s change to it; `gvar` moves the origin instead, on a face
+    with no `HVAR`;
+  - a bearing past the end of a short `hmtx` counts as 0. A face with no `hhea` or `hmtx` is left as it was:
+    FreeType opens no such face.
+- **A `kern` subtable past 64 KB is read.** Its length is a u16, so a font with more than 10,920 pairs stores it
+  modulo 65,536, and rekha answered 0 for every pair. PT Serif Italic has 20,730. The last Microsoft
+  subtable's length is no longer read: its pair count is held to the end of the table, as HarfBuzz and
+  fontTools do. `rekha_kern_pair` was already right on that font, which has the same pairs in GPOS; it was
+  wrong on a font with `kern` alone. ⚠ FreeType still reads only the first 9,807.
+
+### Measured
+
+| against | over | asked | differ |
+|---|---|---|---|
+| FreeType 2.14.3, unhinted | 307 host faces | 4,270,036 glyphs, 201,068 of them slid | **0** — one glyph in 3 faces refused, the known point cap |
+| | 18 pinned faces | 58,435 glyphs, 62 of them slid | **0** |
+| | 2,400 random fonts, both ends of an axis | 123,660 loads | **0** |
+| FreeType 2.14.3, hinted | 165 host faces, 12 ppem | 2,593,954 loads | **0** — 595 refused, as FreeType's pedantic mode refuses them |
+| fontTools, `kern` | 16 host fonts, 3 pinned | 195,006 pairs | **0** |
+
+- The random fonts are there for what no font at hand has: bearings far from `xMin`, nested `USE_MY_METRICS`,
+  blank components, matched points, `gvar` deltas on the origin with and without `HVAR`, a cut `hmtx`.
+- `rekha_load_glyph` over ASCII: 388 ns to about 415 ns. A 54-character label draws in the same 67 µs.
+
+### Changed — the comparison scripts
+
+- `scripts/outline_diff.py` no longer slides rekha's outlines before comparing them, and `scripts/kern_diff.py`
+  no longer expects the wrong 0. `scripts/differentials.expected` loses the two totals that counted them.
+
+### Tests
+
+- **`programs/origin_test.cyr`**, new: 14 glyphs whose bearings disagree with their outlines, positions worked
+  out by hand and each confirmed against FreeType on the same bytes; the hinted loader must agree point for
+  point; every cut and every flipped bit of the font read between two different fills.
+- `programs/kern_test.cyr` covers 10,920, 10,921 and 20,730 pairs, a long subtable that is and is not the last,
+  and Apple's form, whose u32 length is still believed.
+- 27 faults planted in the new code, all 27 caught.
+- Four suites stood on bearings or origin deltas nobody had meant. `gvar_test`, `alloc_test` and `extent_test`
+  build corrected fonts and expect the same values; `extent_test`, which tells glyph records apart by x, was
+  checked to still do so. `mutate_test` rewrites its font's bearings before packing it as WOFF2, so it now
+  compares that WOFF2 with the rewritten font, not the original. All four print what they printed at 1.2.1.
+- 38 suites × DCE off and on: 78 runs with the smoke, all pass.
+
 ## [1.2.1] - 2026-12-24 — the reference comparisons in CI
 
 A patch release with **no change to the library's code**: `docs/api/surface.txt` is byte-identical to 1.2.0's

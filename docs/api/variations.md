@@ -40,7 +40,7 @@ Answers how much glyph `gid`'s advance width moves at the current axis setting, 
 fn rekha_hvar_lsb_delta(font, gid): i64
 ```
 
-Answers how much glyph `gid`'s left side bearing moves at the current axis setting, in design units, via the lsb DeltaSetIndexMap at HVAR+12. ⛔ THE TWO MAPS DEFAULT DIFFERENTLY: an absent (NULL) lsb map answers 0, never an implicit row, whereas an absent advance map means the gid is the inner index. Returns 0 likewise when `font` is 0, `gid` < 0, the font has no HVAR, no axis is set, or the table refuses; never sets a RekhaErrCode; does not allocate. ⚠ rekha_left_side_bearing (src/sfnt.cyr) applies this delta but the HINTED loader's left phantom (rekha_hint_hmetrics) does not, following FreeType 2.14.3 (ref2143/ttdriver.c:559) — on a variation instance with an lsb map the two differ by the delta; pinned in docs/development/roadmap.md.
+Answers how much glyph `gid`'s left side bearing moves at the current axis setting, in design units, via the lsb DeltaSetIndexMap at HVAR+12. ⛔ THE TWO MAPS DEFAULT DIFFERENTLY: an absent (NULL) lsb map answers 0, never an implicit row, whereas an absent advance map means the gid is the inner index. Returns 0 likewise when `font` is 0, `gid` < 0, the font has no HVAR, no axis is set, or the table refuses; never sets a RekhaErrCode; does not allocate. ⚠ rekha_left_side_bearing (src/sfnt.cyr) applies this delta but neither glyf loader places an outline by it (rekha_lsb_raw), following FreeType 2.14.3 (ref2143/ttdriver.c:559) — on a variation instance with an lsb map the two differ by the delta; pinned in docs/development/roadmap.md.
 
 <!-- src/hvar.cyr:371 -->
 

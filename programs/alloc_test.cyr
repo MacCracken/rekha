@@ -90,7 +90,8 @@ fn build_font(buf): i64 {
     put_u16(buf, 210 + 4, 800);        # ascender
     put_u16(buf, 210 + 6, 65536 - 200);
     put_u16(buf, 210 + 34, 2);         # numberOfHMetrics = 2
-    put_u16(buf, 246 + 0, 500);        # gid 0: adv 500
+    put_u16(buf, 246 + 0, 500);        # gid 0: adv 500,
+    put_u16(buf, 246 + 2, 10);         #        lsb 10, its xMin: the outline is not slid (1.2.2)
     put_u16(buf, 246 + 4, 600);        # gid 1: adv 600
     # loca (short): glyph0 [0,26), glyph1 [26,44)
     put_u16(buf, 254 + 0, 0);

@@ -442,7 +442,7 @@ Answers glyph `gid`'s advance width in DESIGN UNITS, plus the HVAR advance delta
 fn rekha_left_side_bearing(font, gid): i64
 ```
 
-Answers glyph `gid`'s left side bearing in DESIGN UNITS plus the HVAR lsb-map delta (0.8.2); clears rekha_font_error on entry and refuses like rekha_advance_width: REKHA_ERR_OTHER "glyph id" for gid < 0 or at or past maxp.numGlyphs (no bearing there, only hmtx's padding — since 1.1.2; the advance's last-metric clamp has no bearing counterpart), REKHA_ERR_NO_TABLE "hhea" / "hmtx", REKHA_ERR_TRUNCATED "hmtx" when the bearing lies past hmtx's declared length or gid > 65535 (no face holds it; a gid near 2^62 overflowed the offset through 1.1.1); a legal 0 answers REKHA_OK. ⛔ Tail rule is the format's: a gid at or past numberOfHMetrics reads `hmtx + numberOfHMetrics * 4 + (gid - numberOfHMetrics) * 2`. ⚠ The HINTED loader follows FreeType and does NOT apply the lsb delta (src/hint.cyr rekha_hint_hmetrics), so on a variation instance with an lsb map this metric and the hinted outline's origin differ by the delta (pinned in docs/development/roadmap.md).
+Answers glyph `gid`'s left side bearing in DESIGN UNITS plus the HVAR lsb-map delta (0.8.2); clears rekha_font_error on entry and refuses like rekha_advance_width: REKHA_ERR_OTHER "glyph id" for gid < 0 or at or past maxp.numGlyphs (no bearing there, only hmtx's padding — since 1.1.2; the advance's last-metric clamp has no bearing counterpart), REKHA_ERR_NO_TABLE "hhea" / "hmtx", REKHA_ERR_TRUNCATED "hmtx" when the bearing lies past hmtx's declared length or gid > 65535 (no face holds it; a gid near 2^62 overflowed the offset through 1.1.1); a legal 0 answers REKHA_OK. ⛔ Tail rule is the format's: a gid at or past numberOfHMetrics reads `hmtx + numberOfHMetrics * 4 + (gid - numberOfHMetrics) * 2`. ⚠ Both glyf loaders place an outline by the bearing WITHOUT the lsb delta, as FreeType does (src/sfnt.cyr rekha_lsb_raw; the unhinted one since 1.2.2, which placed it by no bearing before), so on a variation instance with an lsb map this metric and the outline's leftmost point differ by the delta (pinned in docs/development/roadmap.md).
 
 <!-- src/sfnt.cyr:720 -->
 
@@ -454,7 +454,7 @@ fn rekha_glyph_advance_px(font, gid, px_size): i64
 
 Answers glyph `gid`'s advance in whole PIXELS at `px_size`, rounded half-up: `(adv * px_size + upem / 2) / upem`. Returns 0 = unknown when upem <= 0 or the advance is <= 0; the advance path clears and may set rekha_font_error (via rekha_advance_width), but the upem <= 0 refusal returns before that and sets no code. Allocates 0 B. ⚠ Per-glyph rounded pixels drift when summed; accumulate rekha_glyph_advance_fx instead.
 
-<!-- src/sfnt.cyr:744 -->
+<!-- src/sfnt.cyr:758 -->
 
 ### `rekha_glyph_advance_fx(font, gid, px_size)`
 
@@ -464,7 +464,7 @@ fn rekha_glyph_advance_fx(font, gid, px_size): i64
 
 Answers glyph `gid`'s advance at `px_size` as 16.16 fixed-point pixels: `(adv * px_size * 65536 + upem / 2) / upem`. Returns 0 = unknown when upem <= 0 or the advance is <= 0 (same code behaviour as rekha_glyph_advance_px). adv <= 65535, so the product fits i64 for any px_size below 2^31. Sum these into the pen and round once when placing a glyph; the run width is then exact to 1/65536 px per glyph. Allocates 0 B.
 
-<!-- src/sfnt.cyr:758 -->
+<!-- src/sfnt.cyr:772 -->
 
 ### `rekha_vhea_present(font)`
 

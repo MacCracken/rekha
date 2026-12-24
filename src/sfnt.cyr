@@ -713,10 +713,10 @@ public fn rekha_advance_width(font, gid): i64 {
 # shared advance). programs/extent_test.cyr's font carries such a tail.
 # ⭐ AND IT VARIES (v0.8.2): the HVAR lsb map's delta is added, the way rekha_advance_width adds the
 # advance map's, so the two frozen readers agree on what a variation instance means. ⚠ FreeType's
-# TrueType driver does not adjust the lsb (ref2143/ttdriver.c:559), and the HINTED loader follows
-# FreeType, not this reader: its left phantom is xMin minus the UNVARIED bearing (src/hint.cyr
-# rekha_hint_hmetrics), so on a variation instance of a face with an lsb map this metric and the
-# hinted outline's origin disagree by the delta. docs/development/roadmap.md pins the difference.
+# TrueType driver does not adjust the lsb (ref2143/ttdriver.c:559), and both glyf loaders follow
+# FreeType, not this reader: the origin is xMin minus the UNVARIED bearing (rekha_lsb_raw below), so
+# on a variation instance of a face with an lsb map this metric and where the outline is put
+# disagree by the delta. docs/development/roadmap.md pins the difference.
 public fn rekha_left_side_bearing(font, gid): i64 {
     if (font == 0) { return 0; }
     rekha_font_error_clear(font);
@@ -735,6 +735,20 @@ public fn rekha_left_side_bearing(font, gid): i64 {
     if (gid >= nhm) { at = nhm * 4 + (gid - nhm) * 2; }
     if (at + 2 > load64(font + 120)) { return rekha_fail(font, REKHA_ERR_TRUNCATED, "hmtx"); }
     return rekha_rd_i16(load64(font), hmtx + at) + rekha_hvar_lsb_delta(font, gid);
+}
+
+# The bearing as `hmtx` STORES it — no HVAR delta, no refusal: 0 when hhea counts no metrics or the
+# record lies past hmtx's declared length, as tt_face_get_metrics answers (ref2143/ttmtx.c:228-338).
+# What places an outline is this one, not rekha_left_side_bearing: both loaders read it, the
+# unhinted through rekha_glyf_origin and the hinted through rekha_hint_hmetrics. The caller has
+# checked that there is an hmtx and that `gid` is a glyph.
+fn rekha_lsb_raw(font, gid): i64 {
+    var nhm = load64(font + 104);
+    if (nhm <= 0) { return 0; }
+    var at = gid * 4 + 2;
+    if (gid >= nhm) { at = nhm * 4 + (gid - nhm) * 2; }
+    if (at + 2 > load64(font + 120)) { return 0; }
+    return rekha_rd_i16(load64(font), load64(font + 112) + at);
 }
 
 # @public — the advance of glyph `gid` in PIXELS at pixel size `px_size`, rounded half-up:

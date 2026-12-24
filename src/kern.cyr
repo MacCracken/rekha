@@ -46,6 +46,15 @@
 # subtable. (Through 1.1.1 this header said all of these refused the table — 1.1.2 audit.) ⚠ The
 # walk is capped at REKHA_KERN_MAXSUB subtables however many the font declares, because a font
 # chooses that number.
+#
+# ⭐ ONE DECLARED LENGTH IS IGNORED: the LAST Microsoft subtable's (1.2.2). The field is a u16, so a
+# subtable of more than 10,920 pairs cannot state its size and stores it modulo 65,536 — 10,921
+# pairs declare 4 bytes, less than the header. PT Serif Italic holds 20,730 pairs in 124,394 bytes
+# and declares 58,858; through 1.2.1 every one of them answered 0. The pair count is the truth, and
+# the end of the TABLE is what it must fit in. HarfBuzz ignores the same length
+# (hb-aat-layout-kerx-table.hh, "we just ignore the length for the last subtable") and fontTools
+# reads every pair. ⚠ FreeType reads the pairs the declared length covers — 9,807 of those 20,730 —
+# and answers 0 for the rest (ttkern.c:122-123). Apple's length is a u32 and is believed.
 
 var REKHA_TAG_KERN = 0x6B65726E;   # 'kern'
 var REKHA_KERN_MAXSUB = 256;
@@ -133,6 +142,7 @@ public fn rekha_kern_table_pair(font, l, r): i64 {
         n = rekha_rd_u32(buf, t + 4);
         at = t + 8;
     }
+    var last = n - 1;                    # the font's last, whether or not the cap below reaches it
     if (n > REKHA_KERN_MAXSUB) { n = REKHA_KERN_MAXSUB; }
     var total = 0;
     var i = 0;
@@ -164,8 +174,12 @@ public fn rekha_kern_table_pair(font, l, r): i64 {
             if ((cw & 4) != 0) { cross = 1; }
             if ((cw & 8) != 0) { over = 1; }
         }
-        # ⛔ A subtable that does not declare at least its own header cannot be stepped over, and a
-        # zero-length one would walk this loop forever.
+        # ⭐ THE LAST MICROSOFT SUBTABLE'S LENGTH IS NOT READ (1.2.2): nothing follows it to step to,
+        # and a u16 cannot say what it holds past 10,920 pairs. It runs to the end of the table,
+        # which its own pair count is then held to.
+        if (apple == 0 && i == last) { slen = end - at; }
+        # ⛔ Any other subtable that does not declare at least its own header cannot be stepped over,
+        # and a zero-length one would walk this loop forever.
         if (slen < hdr) { return total; }
         if (at + slen > end) { return total; }
         if (fmt == 0 && horiz != 0 && cross == 0 && minimum == 0) {

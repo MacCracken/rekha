@@ -139,7 +139,11 @@ var REKHA_GLYPH_MAXPOINTS_TOTAL = 16384;
 # The load context lives on rekha_load_glyph's STACK (0 B of heap), as i64 slots:
 #   +0  loads remaining      +8  points remaining      +16  abort (0 / 1)
 #   +24 gid stack: the gid being loaded at depth d sits at +24 + d*8, d = 0..MAXDEPTH
-# ⛔ 3 + (REKHA_COMPOSITE_MAXDEPTH + 1) slots — rekha_load_glyph declares 9. Raise both together.
+#   +72 origin: where the glyph loaded LAST has its origin, on the x axis of its own coordinates
+# ⛔ 3 + (REKHA_COMPOSITE_MAXDEPTH + 1) + 1 slots — rekha_load_glyph declares 10, and the origin
+# sits past the gid stack at REKHA_LC_ORIGIN. Raise all three together.
+var REKHA_LC_ORIGIN = 72;
+
 fn rekha_load_abort(ctx): i64 {
     store64(ctx + 16, 1);
     return rekha_outline_empty();
@@ -310,6 +314,45 @@ fn rekha_glyf_decode_simple(buf, h, nc, eps, xs, ys, oc): i64 {
     return 1;
 }
 
+# ================================================================
+# ⭐ THE ORIGIN (1.2.2). A glyph's coordinates do not say where its origin is: `hmtx` does. The left
+# side bearing is the distance from the origin to the outline's xMin, so the origin lies at
+# x = xMin - bearing — the LEFT PHANTOM POINT — and rekha_load_glyph slides the finished outline by
+# minus that. In most glyphs the two agree and the slide is 0; where they do not, FreeType
+# (ref2143/ttgload.c:1339, :2582), HarfBuzz (Glyph.hh, "shift points horizontally by the updated
+# left side bearing"), fontTools (ttGlyphSet.py) and rekha's own hinted loader all move the
+# outline, and through 1.2.1 this loader did not: 1,421,745 of the host's 34,365,623 glyf outlines
+# sat one unit off. The rules, which are the hinted loader's too:
+#   - the bearing is the UNVARIED one (rekha_lsb_raw); the instance moves the origin through gvar's
+#     delta for the phantom point instead, and only on a face without HVAR (rekha_gvar_origin_delta);
+#   - a composite's origin is its own, unless a component carries USE_MY_METRICS (0x0200): then it
+#     is that component's, as the component's load left it, and the last such component wins;
+#   - only the glyph asked for is slid. Components are placed in their own coordinates, so offsets
+#     and matched points mean what the font says they mean.
+# ⚠ A face with NO hhea or hmtx has no bearing to honour, and its outlines stay where the glyf
+# records put them. FreeType opens no such face; rekha's hinted loader, which has to have a number,
+# takes the bearing as 0 there.
+# ================================================================
+fn rekha_glyf_origin(font, gid, xmin): i64 {
+    if (load64(font + 96) == 0) { return 0; }
+    if (load64(font + 112) == 0) { return 0; }
+    return xmin - rekha_lsb_raw(font, gid);
+}
+
+# A glyph with no outline: the empty outline, always. As a COMPONENT it still has an origin, which
+# USE_MY_METRICS can hand to the composite, so its xMin counts as 0 and its phantom point varies,
+# as FreeType has it (ref2143/ttgload.c:1535-1585). 0 only when the gvar scratch was refused.
+fn rekha_load_blank(font, gid, depth, ctx): i64 {
+    if (depth > 0) {
+        var x = rekha_glyf_origin(font, gid, 0);
+        var gv = rekha_gvar_apply(font, gid, 0, 0, 0, 0, 0);
+        if (gv == 0 - 1) { return 0; }
+        if (gv == 1) { x = x + rekha_gvar_origin_delta(font, 0); }
+        store64(ctx + REKHA_LC_ORIGIN, x);
+    }
+    return rekha_outline_empty();
+}
+
 # Parse a SIMPLE glyph (numberOfContours nc > 0) spanning [start, end) into a fresh RekhaOutline.
 # Arrays are i64 (xs/ys/end_pts) + u8 (on_curve); coords are absolute (delta-decoded) design
 # units. Empty for a truncated glyph, for endPtsOfContours that do not strictly increase, for
@@ -361,6 +404,9 @@ fn rekha_load_simple(font, gid, start, end, nc, ctx): i64 {
     var gv = rekha_gvar_apply(font, gid, xs, ys, np, nc, end_pts);
     if (gv == 0 - 1) { return 0; }
     if (gv < 0) { return rekha_outline_clear(o); }
+    if (gv == 1) {
+        store64(ctx + REKHA_LC_ORIGIN, load64(ctx + REKHA_LC_ORIGIN) + rekha_gvar_origin_delta(font, np));
+    }
 
     store64(o, nc);
     store64(o + 8, np);
@@ -468,6 +514,8 @@ fn rekha_load_composite(font, gid, start, end, depth, ctx): i64 {
     if (comps == 0) { return 0; }
     var tot_pts = 0;
     var tot_ctr = 0;
+    var origin = load64(ctx + REKHA_LC_ORIGIN);          # this glyph's own; every child overwrites it
+    var borrowed = 0;                                    # 1 once a USE_MY_METRICS child lent its own
     p = start + 10;
     var k = 0;
     while (k < n) {
@@ -482,6 +530,10 @@ fn rekha_load_composite(font, gid, start, end, depth, ctx): i64 {
         # refuse the whole glyph; "never partial" is the documented promise (docs/api/outline.md).
         if (rekha_font_error(font) != REKHA_OK) { return rekha_outline_empty(); }
         store64(comps + k * 8, co);
+        if ((load64(&rec) & 0x200) != 0) {               # USE_MY_METRICS: the last one wins
+            origin = load64(ctx + REKHA_LC_ORIGIN);
+            borrowed = 1;
+        }
         tot_pts = tot_pts + rekha_outline_n_points(co);
         tot_ctr = tot_ctr + rekha_outline_n_contours(co);
         # Refused as soon as the sum passes the cap, not after every later child has been decoded
@@ -489,7 +541,6 @@ fn rekha_load_composite(font, gid, start, end, depth, ctx): i64 {
         if (tot_pts > REKHA_COMPOSITE_MAXP) { return rekha_fail_outline(font, REKHA_ERR_OOM, "point cap"); }
         k = k + 1;
     }
-    if (tot_ctr == 0) { return rekha_outline_empty(); }   # ⚠ every component was blank: not an error
     if (tot_pts > REKHA_COMPOSITE_MAXP) { return rekha_fail_outline(font, REKHA_ERR_OOM, "point cap"); }
     # implied by the point cap above (a child's contours never outnumber its points); kept so the
     # merge does not lean on that
@@ -517,8 +568,11 @@ fn rekha_load_composite(font, gid, start, end, depth, ctx): i64 {
             var cgv = rekha_gvar_apply(font, gid, cdx, cdy, n, 0, 0);
             if (cgv == 0 - 1) { return 0; }                                     # OOM, as above
             if (cgv < 0) { return rekha_outline_empty(); }                      # "gvar budget"
+            if (cgv == 1 && borrowed == 0) { origin = origin + rekha_gvar_origin_delta(font, n); }
         }
     }
+    store64(ctx + REKHA_LC_ORIGIN, origin);
+    if (tot_ctr == 0) { return rekha_outline_empty(); }   # ⚠ every component was blank: not an error
 
     var o = sd_alloc(REKHA_OUTLINE_SIZE + tot_ctr * 8 + tot_pts * 17);
     if (o == 0) { return 0; }
@@ -633,7 +687,10 @@ fn rekha_load_glyph_d(font, gid, depth, ctx): i64 {
     # ⚠ NO CODE OF ITS OWN. rekha_glyf_span already said whether this was a blank glyph or a
     # refusal, and saying "malformed" over the top of its silence is what made a space look broken.
     var span: i64[2];
-    if (rekha_glyf_span(font, gid, &span) == 0) { return rekha_outline_empty(); }
+    if (rekha_glyf_span(font, gid, &span) == 0) {
+        if (rekha_font_error(font) != REKHA_OK) { return rekha_outline_empty(); }
+        return rekha_load_blank(font, gid, depth, ctx);
+    }
     var start = load64(&span);
     var end = start + load64(&span + 8);
     var buf = rekha_font_data(font);
@@ -641,13 +698,15 @@ fn rekha_load_glyph_d(font, gid, depth, ctx): i64 {
     var nc = rekha_rd_i16(buf, start);
     # ⚠ NOT AN ERROR. numberOfContours 0 is how a font spells a space, and 0.7.0's whole point is
     # that this empty outline and a refused one are now distinguishable — so this one stays silent.
-    if (nc == 0) { return rekha_outline_empty(); }
+    if (nc == 0) { return rekha_load_blank(font, gid, depth, ctx); }
+    store64(ctx + REKHA_LC_ORIGIN, rekha_glyf_origin(font, gid, rekha_rd_i16(buf, start + 2)));
     if (nc > 0) { return rekha_load_simple(font, gid, start, end, nc, ctx); }
     return rekha_load_composite(font, gid, start, end, depth, ctx);
 }
 
 # @public — load glyph `gid`'s outline (simple OR composite) into a
 # RekhaOutline. Empty for space / malformed / out-of-range / over a load cap; 0 only on OOM.
+# A glyf outline is placed by its left side bearing: x = 0 is the glyph's origin (THE ORIGIN, above).
 public fn rekha_load_glyph(font, gid): i64 {
     # ⭐ THE WORST AMBIGUITY IN THE LIBRARY, and 0.7.0's reason for existing. An EMPTY outline is
     # the correct answer for a space and the answer for every refusal there is, so a consumer had
@@ -656,10 +715,11 @@ public fn rekha_load_glyph(font, gid): i64 {
     # `rekha_font_error` says which, and REKHA_OK means the blank was real.
     rekha_font_error_clear(font);
     rekha_gvar_budget_reset(font);
-    var ctx: i64[9];
+    var ctx: i64[10];
     store64(&ctx, REKHA_GLYPH_MAXLOADS);
     store64(&ctx + 8, REKHA_GLYPH_MAXPOINTS_TOTAL);
     store64(&ctx + 16, 0);
+    store64(&ctx + REKHA_LC_ORIGIN, 0);          # a CFF outline's origin is x = 0 already
     var o = 0;
     if (font != 0 && load64(font + 176) != 0) {
         o = rekha_cff_load(font, gid);              # an 'OTTO' font whose CFF resolved
@@ -672,6 +732,17 @@ public fn rekha_load_glyph(font, gid): i64 {
     if (load64(&ctx + 16) != 0) {
         rekha_fail(font, REKHA_ERR_OOM, "glyph load cap");
         return rekha_outline_clear(o);
+    }
+    # ⭐ onto the origin, once, with every component merged and every delta applied
+    var origin = load64(&ctx + REKHA_LC_ORIGIN);
+    if (origin != 0) {
+        var xs = rekha_outline_xs(o);
+        var np = rekha_outline_n_points(o);
+        var i = 0;
+        while (i < np) {
+            store64(xs + i * 8, load64(xs + i * 8) - origin);
+            i = i + 1;
+        }
     }
     return o;
 }

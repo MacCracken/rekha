@@ -3648,14 +3648,12 @@ fn rekha_hint_hmetrics(font, gid, out): i64 {
     if (gid < nhm) {
         if (gid * 4 + 4 > len) { return 0; }
         store64(out, (rekha_rd_u16(buf, hmtx + gid * 4) + rekha_hvar_advance_delta(font, gid)) & 65535);
-        store64(out + 8, rekha_rd_i16(buf, hmtx + gid * 4 + 2));
+        store64(out + 8, rekha_lsb_raw(font, gid));
         return 1;
     }
     if ((nhm - 1) * 4 + 2 > len) { return 0; }
     store64(out, (rekha_rd_u16(buf, hmtx + (nhm - 1) * 4) + rekha_hvar_advance_delta(font, gid)) & 65535);
-    var at = nhm * 4 + (gid - nhm) * 2;
-    if (at + 2 > len) { return 1; }
-    store64(out + 8, rekha_rd_i16(buf, hmtx + at));
+    store64(out + 8, rekha_lsb_raw(font, gid));
     return 1;
 }
 

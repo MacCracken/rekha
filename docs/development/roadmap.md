@@ -1,8 +1,8 @@
 # rekha — Roadmap
 
-> **Status:** stable — **1.2.1** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
-> promised for 1.x. Open filings: **none**. **Next: 1.2.2, two answers no reference
-> gives.** Every item of work has a release below. | **Last updated:** 2026-12-24
+> **Status:** stable — **1.2.2** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
+> promised for 1.x. Open filings: **none**. **Next: 1.2.3, `cmap` formats 2, 8 and
+> 10.** Every item of work has a release below. | **Last updated:** 2026-12-24
 >
 > This file is the **forward ladder**: **▶ Next**, then **▶ Scheduled**, every release pinned.
 > Shipped history lives in [`CHANGELOG.md`](../../CHANGELOG.md), with the measurement each claim
@@ -43,7 +43,7 @@ stability promise in [`docs/api/README.md`](../api/README.md):
 
 ---
 
-## ▶ Next — 1.2.2, two answers no reference gives (patch)
+## ▶ Next — 1.2.3, `cmap` formats 2, 8 and 10 (patch)
 
 The first slot of the ladder below.
 
@@ -51,27 +51,7 @@ The first slot of the ladder below.
 
 ## ▶ Scheduled — the 1.x ladder
 
-### 1.2.x — wrong answers first, then the formats still refused or skipped
-
-#### 1.2.2 — two answers no reference gives (patch)
-
-Found by 1.2.1's first run over fonts other than the host's. Ahead of the format slots because these are
-wrong answers on fonts people use, where those are refusals of tables almost nobody ships.
-
-- **An outline is not moved to its side bearing.** When a `glyf` glyph's `hmtx` left side bearing is not
-  its record's `xMin`, FreeType, HarfBuzz (`OT/glyf/Glyph.hh`) and fontTools (`ttGlyphSet.py`) all slide the
-  outline by `lsb − xMin`; so does rekha's own hinted path. `rekha_load_glyph` does not. MEASURED:
-  1,421,745 of 34,365,623 outlines on the host, in 1,732 of 1,750 `glyf` faces, by 1 font unit each time;
-  62 glyphs in the pinned DejaVu faces, the same. ⚠ The fix moves drawn glyphs, by a unit in 2,048 here,
-  so it changes a consumer's reference images: it ships saying so, or not at all.
-  `scripts/outline_diff.py` applies the slide to rekha's side and counts it; the fix deletes that rule.
-- **A `kern` subtable past 64 KB is dropped whole.** Its length is a u16, so more than 10,920 pairs cannot
-  be declared, and fonts store the length modulo 65,536. HarfBuzz ignores the length of the last subtable
-  for this reason and fontTools reads every pair; `rekha_kern_f0` (`src/kern.cyr:88`) sees an array that
-  does not fit and answers 0 for all of it. MEASURED: PT Serif Italic, 20,730 pairs, declares 58,858 of
-  its 124,394 bytes. 1 of 19 `kern` fonts at hand; its GPOS says the same, so `rekha_kern_pair` is right
-  there, and wrong on a font with `kern` alone. `scripts/kern_diff.py` holds those pairs to the wrong 0 and
-  counts them; the fix deletes that rule.
+### 1.2.x — the formats still refused or skipped
 
 #### 1.2.3 — `cmap` formats 2, 8 and 10 (patch)
 
@@ -254,8 +234,8 @@ docs/development/roadmap.md"* point here. `src/hint.cyr` unless another file is 
 | FreeType's `LOOPCALL` / backward-jump caps and call depth 32 are not modelled: one budget of 1,000,000 instructions and a depth of 64 | `:110-111`; `rekha_hint_exec` `:3161`; `rekha_hint_call` `:3398` | kept |
 | `INSTCTRL`'s operand order is unobserved in the corpus (the one real site pushes `1 1`); bits 1 and 2 follow `tt_loader_init`'s order on the glyph path | `:87`, `:1905-1914`; `rekha_hint_load_instctrl` `:4335` | kept |
 | `GETINFO`'s answers are fixed: version 35, no ClearType, not rotated, not stretched, grayscale — 0 inside `fpgm`, as FreeType has it | `rekha_hint_op_getinfo` `:2080` | → **1.5.0** |
-| A `glyf` outline whose `hmtx` left side bearing is not its record's `xMin` keeps the record's coordinates, where FreeType slides it by the difference | `rekha_load_glyph`, `src/glyf.cyr` | → **1.2.2** |
-| A `kern` format 0 subtable whose pairs outrun its u16 length is **skipped**, where FreeType reads the pairs that fit and HarfBuzz all of them | `rekha_kern_f0`, `src/kern.cyr:88` | → **1.2.2** |
+| A face with **no `hhea` or `hmtx`** opens, and its unhinted outlines stay where their records put them; the hinted loader takes the missing bearing as 0. FreeType does not open such a face, and HarfBuzz takes it as 0 | `rekha_glyf_origin`, `src/glyf.cyr`; `rekha_hint_hmetrics`, `src/hint.cyr` | kept — no reference to follow |
+| A last `kern` subtable too long for its u16 length is read **whole**, as HarfBuzz and fontTools read it, where FreeType reads the pairs the declared length covers — 9,807 of PT Serif Italic's 20,730 — and answers 0 for the rest | `rekha_kern_table_pair`, `src/kern.cyr` | kept (1.2.2) |
 | A CFF contour that ends where it began keeps its closing point, which FreeType drops; a scaled component's half unit rounds up, where FreeType's rounds away from zero | `scripts/outline_diff.py`'s header, which checks both | kept — the drawn path is the same; ADR 0005 |
 | A `gvar` glyph offset array that runs **backwards** is refused — the table is not read — where FreeType raises the entry to the running maximum (ttgxvar.c:1901-1923) | `rekha_gvar_resolve`, `src/gvar.cyr:534` | kept — the `loca` rule above; no host face has one |
 | An `avar` map is applied without the spec's −1 / 0 / +1 anchors, as FreeType applies it; a fromCoordinate that does not increase leaves the coordinate **unmapped**, where FreeType divides by the difference | `rekha_var_avar`, `src/var.cyr:171` | kept (1.1.2 audit) |

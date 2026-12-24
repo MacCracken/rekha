@@ -8,6 +8,12 @@
 **empty outline** (0 contours, 0 points: a fresh 48 B record) on any refusal, with the reason on the handle. The three
 path emitters turn an outline into a positioned sadish `SdPath`; a refusal is an empty path.
 
+**x = 0 is the glyph's origin**, the pen position its advance is counted from. A `glyf` record's own
+coordinates do not say where that is; `hmtx`'s left side bearing does, and since 1.2.2 the outline is
+slid by `bearing − xMin` to match it, as FreeType, HarfBuzz and fontTools do and as `rekha_hint_glyph`
+always has. In most glyphs that is 0; where it is not, every x, and what is drawn, differs from 1.2.1's
+by that much. ⚠ `rekha_left_side_bearing` can say otherwise on a variable font: see its note.
+
 ## The `RekhaOutline` record
 
 Six i64 slots, `REKHA_OUTLINE_SIZE` = 48 bytes, in this order: `n_contours`, `n_points`,
@@ -103,9 +109,9 @@ Pointer to u8[n_points] point flags: 1 = on-curve, 0 = quadratic control (glyf),
 fn rekha_load_glyph(font, gid): i64
 ```
 
-Loads glyph `gid` into a fresh RekhaOutline in design units — glyf simple or composite, or CFF / CFF2 charstrings when the face is an 'OTTO' whose CFF resolved (font+176 != 0) — with gvar deltas applied at the current axis location. Clears rekha_font_error on entry; returns an EMPTY outline (n_contours 0) for a space, a malformed glyph, an out-of-range gid or a tripped cap, and REKHA_OK then means the blank was real — otherwise rekha_font_error carries REKHA_ERR_TRUNCATED / REKHA_ERR_BAD_GLYF from the decoders (a CFF charstring that does not run to a clean end: BAD_GLYF "charstring"), REKHA_ERR_NO_TABLE "head" when head is absent or under 54 B (the loca width is refused, not guessed), REKHA_ERR_UNSUPPORTED "seac charset" for a CFF `seac` whose accent names miss through a predefined Expert charset, or REKHA_ERR_OOM with detail "point cap" / "contour cap" / "glyph load cap" / "operator budget" / "gvar budget" for the caps REKHA_COMPOSITE_MAXP 4096 points and REKHA_COMPOSITE_MAXC 4096 contours per outline in every loader (128 contours and the composite merge only through 1.1.1), REKHA_COMPOSITE_MAXDEPTH 5, REKHA_GLYPH_MAXLOADS 64, REKHA_GLYPH_MAXPOINTS_TOTAL 16384, REKHA_CFF_MAXOPS 65536 charstring operators, and REKHA_GVAR_MAXWORK 2,099,200 gvar point-passes per load (512 tuples x 4,100 points: what the largest glyph needs alone, so only a composite can run out). A composite whose component is refused is refused with that component's code — never drawn partial — and an abort is sticky. Returns 0 ONLY on OOM (REKHA_ERR_OOM "outline", which a refused gvar scratch also answers); allocates one sd_alloc block per decoded glyph (a composite also its children and an n-slot pointer array) (the gvar scratch is rekha_var_set_axis's since 1.1.2, not the first varied load's), so ⛔ an outline made under an arena hook must not be kept across that arena's reset, and ⚠ fonts are opened OUTSIDE a scoped hook.
+Loads glyph `gid` into a fresh RekhaOutline in design units — glyf simple or composite, or CFF / CFF2 charstrings when the face is an 'OTTO' whose CFF resolved (font+176 != 0) — with gvar deltas applied at the current axis location, and a glyf outline placed by its hmtx left side bearing (1.2.2): slid by bearing - xMin, where the origin is the USE_MY_METRICS component's when a composite has one (the last), the bearing is hmtx's own without HVAR's lsb delta, gvar's delta for the left phantom point moves it on a face with no HVAR, a bearing past hmtx's declared length counts as 0, and a face with no hhea or hmtx is not slid. Clears rekha_font_error on entry; returns an EMPTY outline (n_contours 0) for a space, a malformed glyph, an out-of-range gid or a tripped cap, and REKHA_OK then means the blank was real — otherwise rekha_font_error carries REKHA_ERR_TRUNCATED / REKHA_ERR_BAD_GLYF from the decoders (a CFF charstring that does not run to a clean end: BAD_GLYF "charstring"), REKHA_ERR_NO_TABLE "head" when head is absent or under 54 B (the loca width is refused, not guessed), REKHA_ERR_UNSUPPORTED "seac charset" for a CFF `seac` whose accent names miss through a predefined Expert charset, or REKHA_ERR_OOM with detail "point cap" / "contour cap" / "glyph load cap" / "operator budget" / "gvar budget" for the caps REKHA_COMPOSITE_MAXP 4096 points and REKHA_COMPOSITE_MAXC 4096 contours per outline in every loader (128 contours and the composite merge only through 1.1.1), REKHA_COMPOSITE_MAXDEPTH 5, REKHA_GLYPH_MAXLOADS 64, REKHA_GLYPH_MAXPOINTS_TOTAL 16384, REKHA_CFF_MAXOPS 65536 charstring operators, and REKHA_GVAR_MAXWORK 2,099,200 gvar point-passes per load (512 tuples x 4,100 points: what the largest glyph needs alone, so only a composite can run out). A composite whose component is refused is refused with that component's code — never drawn partial — and an abort is sticky. Returns 0 ONLY on OOM (REKHA_ERR_OOM "outline", which a refused gvar scratch also answers); allocates one sd_alloc block per decoded glyph (a composite also its children and an n-slot pointer array) (the gvar scratch is rekha_var_set_axis's since 1.1.2, not the first varied load's), so ⛔ an outline made under an arena hook must not be kept across that arena's reset, and ⚠ fonts are opened OUTSIDE a scoped hook.
 
-<!-- src/glyf.cyr:651 -->
+<!-- src/glyf.cyr:710 -->
 
 ### `rekha_outline_to_sdpath(outline, scale, ox, oy)`
 
@@ -115,7 +121,7 @@ fn rekha_outline_to_sdpath(outline, scale, ox, oy): i64
 
 Walks a RekhaOutline and returns a fresh sadish SdPath mapped by sd_x = ox + design_x * scale, sd_y = oy - design_y * scale (y-flipped), with `scale` in 16.16 px per design unit and (ox, oy) in 16.16 px; quadratic controls become quadto with implied midpoints, cubic-flagged pairs become cubicto. Returns an EMPTY path for a 0-contour or 0 outline; returns 0 when the path allocation or a growth mid-build is refused (never a silently truncated path) — it has no font argument so it sets no RekhaErrCode itself, rekha_glyph_to_sdpath records REKHA_ERR_OOM "sdpath" on its behalf. Allocates the path once through sd_alloc, opened by sd_path_new_cap at exactly the outline's verb and point counts (sadish >= 0.7.2); contours stop at the first end_pts entry that is negative or >= n_points, and ⚠ a hand-built outline must really hold n_points entries in xs / ys / on_curve and n_contours in end_pts because the seam cannot see an allocation's size.
 
-<!-- src/glyf.cyr:847 -->
+<!-- src/glyf.cyr:918 -->
 
 ### `rekha_glyph_to_sdpath(font, gid, scale, ox, oy)`
 
@@ -125,4 +131,4 @@ fn rekha_glyph_to_sdpath(font, gid, scale, ox, oy): i64
 
 rekha_load_glyph then rekha_outline_to_sdpath in one call: a positioned SdPath for glyph `gid` at `scale` (16.16 px per design unit) and 16.16 pixel offset (ox, oy). Returns an EMPTY path when the glyph loads empty (rekha_font_error says whether the blank was real); returns 0 when the outline load or the path allocation is refused — the load's own code stands, and only a path allocation that fails after a good outline sets REKHA_ERR_OOM "sdpath" (and only when rekha_font_error is still REKHA_OK). Allocates the outline block(s) and the path through sd_alloc; the same arena-lifetime ⛔ as rekha_load_glyph applies.
 
-<!-- src/glyf.cyr:901 -->
+<!-- src/glyf.cyr:972 -->

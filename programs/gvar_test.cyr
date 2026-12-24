@@ -127,14 +127,16 @@ fn put_gvar(at): i64 {
     pu16(g + 2, body - g);
     if (sh != 0) { store8(FB + body, 0); }
 
-    # T1: all twelve points (eight real, four phantom) by +10 / +20
+    # T1: all twelve points (eight real, four phantom): the real ones by +10 / +20, the phantoms by
+    # 0 — moving the left one with them would move the glyph's origin too, and the outline would be
+    # slid straight back (1.2.2; programs/origin_test.cyr moves it on purpose)
     var d1 = body + sh;
     store8(FB + d1, 11);                                # a run of twelve, byte deltas
     var i = 0;
-    while (i < 12) { store8(FB + d1 + 1 + i, 10); i = i + 1; }
+    while (i < 8) { store8(FB + d1 + 1 + i, 10); i = i + 1; }
     store8(FB + d1 + 13, 11);
     i = 0;
-    while (i < 12) { store8(FB + d1 + 14 + i, 20); i = i + 1; }
+    while (i < 8) { store8(FB + d1 + 14 + i, 20); i = i + 1; }
     var l1 = 26;
     pu16(t1, l1);
     pu16(t1 + 2, 0);                                    # shared tuple 0
@@ -158,14 +160,14 @@ fn put_gvar(at): i64 {
     pu16(t2 + 2, 40960);                                # EMBEDDED_PEAK | PRIVATE_POINT_NUMBERS
     pu16(t2 + 4, 49152);                                # peak -1.0
 
-    # T3: an intermediate region (0, +0.5, +1.0), all points, by +1 / +2
+    # T3: an intermediate region (0, +0.5, +1.0), all points, the real ones by +1 / +2
     var d3 = d2 + l2;
     store8(FB + d3, 11);
     i = 0;
-    while (i < 12) { store8(FB + d3 + 1 + i, 1); i = i + 1; }
+    while (i < 8) { store8(FB + d3 + 1 + i, 1); i = i + 1; }
     store8(FB + d3 + 13, 11);
     i = 0;
-    while (i < 12) { store8(FB + d3 + 14 + i, 2); i = i + 1; }
+    while (i < 8) { store8(FB + d3 + 14 + i, 2); i = i + 1; }
     var l3 = 26;
     pu16(t3, l3);
     pu16(t3 + 2, 49152);                                # EMBEDDED_PEAK | INTERMEDIATE_REGION

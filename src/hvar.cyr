@@ -365,9 +365,9 @@ public fn rekha_hvar_advance_delta(font, gid): i64 {
 # 0 likewise when the font has no HVAR, no axis is set, or the table refuses.
 # ⚠ FreeType 2.14.3's TrueType driver leaves its lsb_adjust hook NULL (ref2143/ttdriver.c:559) and
 # takes the lsb of a variation instance from `hmtx` unadjusted; rekha_left_side_bearing applies
-# this delta, which is the reading `rekha_advance_width` froze for the advance map, while the
-# HINTED loader's left phantom follows FreeType and leaves it out (src/hint.cyr
-# rekha_hint_hmetrics). Pinned in docs/development/roadmap.md.
+# this delta, which is the reading `rekha_advance_width` froze for the advance map, while both glyf
+# loaders place the outline by the unadjusted one, as FreeType does (src/sfnt.cyr rekha_lsb_raw).
+# Pinned in docs/development/roadmap.md.
 public fn rekha_hvar_lsb_delta(font, gid): i64 {
     if (font == 0) { return 0; }
     if (gid < 0) { return 0; }

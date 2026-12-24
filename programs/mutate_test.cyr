@@ -1840,7 +1840,9 @@ fn main(): i64 {
     var lw3 = w2_build_xform(sf, g_seed, g_desc);
     g_sec = "seeds";
     check(lw3 > 0, 1);
-    check(mt_draws(MT_WOFF2, g_seed, lw3), dtt);
+    # ⚠ against the SFNT as w2_build_xform left it: every bearing is its glyph's xMin now, and a
+    # bearing places the outline (1.2.2), so the seed's own drawing is no longer this font's
+    check(mt_draws(MT_WOFF2, g_seed, lw3), mt_draws(MT_SFNT, sf, ltt));
     mt_loop("woff2x", MT_WOFF2, lw3, some);
     g_brotli = 1;
     var lcff2 = seed_cff(sf);

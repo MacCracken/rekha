@@ -23,7 +23,9 @@
 # ⚠ EVERY GLYPH HAS FOUR PHANTOM POINTS past its real ones — the two side bearings and the two
 # vertical ones — and a tuple's deltas cover them too. rekha decodes them (a tuple that names them
 # must still be read to the end); `rekha_gvar_apply` applies only the real points, because phantom
-# deltas are METRICS variations and the unhinted advance readers carry `HVAR` / `MVAR` instead.
+# deltas are METRICS variations and the unhinted advance readers carry `HVAR` / `MVAR` instead. The
+# one the unhinted loader needs is the LEFT phantom's, which moves the outline's origin:
+# `rekha_gvar_origin_delta` hands it over after an apply (1.2.2).
 # `rekha_gvar_apply_n` lets a caller whose arrays hold the four phantoms too — the hinted loader in
 # src/hint.cyr, which fills the glyph zone with n + 4 points — take the last four deltas as well,
 # the way FreeType's TT_Vary_Apply_Glyph_Deltas varies all n + 4 (ref2143/ttgxvar.c:4255); that
@@ -341,6 +343,9 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     var total = np + 4;                                  # the four phantom points ride along
     if (total > REKHA_GVAR_SCRATCH) { return 0; }
     if (napply > total) { napply = total; }
+    # The left phantom's x is summed whatever the caller applies: rekha_gvar_origin_delta reads it.
+    var nacc = napply;
+    if (nacc < np + 1) { nacc = np + 1; }
     var sc = rekha_gvar_scratch(font);
     if (sc == 0) { return 0 - 1; }
     var dx = sc;
@@ -351,7 +356,7 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     var accy = sc + REKHA_GVAR_SCRATCH * 57;
     var wk = sc + REKHA_GVAR_SCRATCH * REKHA_GVAR_UNITS;
     var z = 0;
-    while (z < napply) {
+    while (z < nacc) {
         store64(accx + z * 8, 0);
         store64(accy + z * 8, 0);
         z = z + 1;
@@ -476,7 +481,7 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
             }
             # rounded per tuple, as before — the one-rounding question is 1.5.1's, not this fix's
             i = 0;
-            while (i < napply) {
+            while (i < nacc) {
                 var ddx = load64(dx + i * 8);
                 var ddy = load64(dy + i * 8);
                 if (ddx != 0) {
@@ -500,6 +505,17 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
         j = j + 1;
     }
     return 1;
+}
+
+# How far the instance moves the LEFT PHANTOM POINT — the glyph's origin — of the np-point glyph
+# rekha_gvar_apply has JUST answered 1 for; the sum still lies in the scratch, so nothing may be
+# applied in between. 0 on a face with HVAR: FreeType zeroes the horizontal phantoms' deltas there
+# (ref2143/ttgxvar.c:4671-4677) and rekha_hint_gvar undoes them, so the two loaders put a glyph in
+# the same place. ⚠ HarfBuzz (Glyph.hh) and fontTools (ttGlyphSet.py) apply the delta with HVAR
+# too; no face at hand carries one that is not 0, so the three draw them all alike.
+fn rekha_gvar_origin_delta(font, np): i64 {
+    if (load64(font + 416) != 0) { return 0; }
+    return load64(load64(font + 344) + REKHA_GVAR_SCRATCH * 49 + np * 8);
 }
 
 # Resolve `gvar` into the RekhaFont cache. Never fails an open.

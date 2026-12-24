@@ -71,9 +71,13 @@ fn slot(buf, i, tag, off, tlen): i64 {
 }
 
 # A 26-byte simple glyph at absolute offset g: one contour (x0,10) (x0+80,10) (x0+40,90), all on.
-fn tri(buf, g, x0): i64 {
+# ⚠ Its record's xMin is not x0 but `lsb`, the bearing hmtx gives the glyph this record belongs to
+# (1.2.2). A loader slides the outline by lsb - xMin, so the RIGHT glyph draws at x0 — and one loaded
+# from another glyph's record does not: with an honest xMin every record would land on the same x,
+# and glyph_x0, which is how these groups tell the records apart, would be blind.
+fn tri(buf, g, x0, lsb): i64 {
     put_u16(buf, g + 0, 1);
-    put_u16(buf, g + 2, x0);
+    put_u16(buf, g + 2, lsb);
     put_u16(buf, g + 4, 10);
     put_u16(buf, g + 6, x0 + 80);
     put_u16(buf, g + 8, 90);
@@ -145,9 +149,9 @@ fn build(buf, lfmt): i64 {
         put_u32(buf, 280 + 12, 52);
         put_u32(buf, 280 + 16, 78);
     }
-    tri(buf, 300, 10);
-    tri(buf, 326, 20);
-    tri(buf, 352, 30);
+    tri(buf, 300, 10, 5);
+    tri(buf, 326, 20, 7);
+    tri(buf, 352, 30, 900);
 
     # the second head body behind slot 7
     put_u32(buf, 380 + 12, 0x5F0F3CF5);

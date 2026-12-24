@@ -25,7 +25,7 @@ hint-face: ppem 48: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite:
 corpus-fonts: corpus: 27 fonts verified
 corpus-outlines: FreeType 2.14.3
 corpus-outlines: 18 faces, 46968 characters, 58435 glyphs, 3382463 points: 0 mismatches
-corpus-outlines:   known differences applied: 62 glyphs slid by lsb - xMin, 9252 without a closing point, 290 scaled components at 1/64 unit, 0 fractional charstrings against fontTools
+corpus-outlines:   known differences applied: 9252 glyphs without a closing point, 290 scaled components at 1/64 unit, 0 fractional charstrings against fontTools
 corpus-hinting: # 12 hinted TrueType faces under build/corpus at ppems 9,12,13,20 (strict)
 corpus-hinting: 12 faces, 110304 loads: 109420 agree, 0 differ, 0 refused, 884 refused where FreeType's pedantic mode also fails, 0 FreeType does not load; 0 faces not compared
 corpus-hinting: known difference: 3 of those that agree take FreeType's advance from `hdmx`, which rekha does not read
@@ -34,7 +34,6 @@ corpus-woff2: 9 unique files, 9 identical; 14301 glyphs, 0 mismatched
 corpus-woff2: 8 with a transformed glyf, 0 with a transformed hmtx; reference SFNTs 2061556 B
 corpus-kern: 3 fonts, 31823 pairs: 31823 identical, 0 mismatched
 corpus-kern: 3 of 3 fonts have a SINGLE applicable subtable (parse against parse, no rule between)
-corpus-kern: known defect: 20730 of those pairs are in a subtable too long for its u16 length, and rekha answers 0
 corpus-kern: absent-pair probes: 1500 correctly 0, 0 wrong
 corpus-gpos: 14 fonts, 113400 pairs: 113400 identical, 0 mismatched
 corpus-gpos: 20624 of those pairs carry a non-zero kern; the rest prove the misses
