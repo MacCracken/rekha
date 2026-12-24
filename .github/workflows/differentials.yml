@@ -61,7 +61,8 @@ jobs:
         run: cyrius deps
 
       - name: Build the pinned FreeType
-        if: matrix.group != 'built' # those are compared with fontTools alone
+        # In every group, `built` too since 1.2.3 (cmap-formats): scripts/ftlib.py falls back to the runner's
+        # own FreeType, and the totals name the version, so a job without this one fails.
         run: bash scripts/ci-build-freetype.sh
 
       - name: Install the pinned Python packages
