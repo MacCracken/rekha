@@ -1,9 +1,8 @@
 # rekha — Roadmap
 
-> **Status:** stable — **1.1.1** (cyrius 6.7.18, sadish 0.12.1); the API frozen at 0.9.0 and
-> promised for 1.x. Open filings: **1**, the WOFF2 encoder issue, unblocked and slotted in 1.1.2.
-> **Next: 1.1.2, the P(-1) audit.** Every item of work has a release below. | **Last updated:**
-> 2026-10-30
+> **Status:** stable — **1.1.3** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
+> promised for 1.x. Open filings: **none**. **Next: 1.2.0, variation selectors.** Every item of work
+> has a release below. | **Last updated:** 2026-12-24
 >
 > This file is the **forward ladder**: **▶ Next**, then **▶ Scheduled**, every release pinned.
 > Shipped history lives in [`CHANGELOG.md`](../../CHANGELOG.md), with the measurement each claim
@@ -16,8 +15,8 @@
 ## What 1.x means here
 
 rekha's promise is **"what the glyph is"**: font bytes in, outlines and the numbers that place them
-out, for `sadish` to fill. 1.0.0 shipped it complete, correct and frozen; 1.1.0 and 1.1.1 held the
-surface byte-identical across the cyrius 6.7.9 and 6.7.18 pins (CHANGELOG). Through 1.x, from the
+out, for `sadish` to fill. 1.0.0 shipped it complete, correct and frozen; 1.1.0 – 1.1.3 held the
+surface byte-identical across the cyrius 6.7.9, 6.7.18 and 6.7.24 pins (CHANGELOG). Through 1.x, from the
 stability promise in [`docs/api/README.md`](../api/README.md):
 
 - **a new function, constant or enum member** arrives only in a minor, **x.y.0**;
@@ -30,10 +29,9 @@ stability promise in [`docs/api/README.md`](../api/README.md):
 ## How the ladder is kept
 
 - **The order is committed; the numbers are not.** A toolchain or ecosystem release that has to land
-  first takes the next patch number and shifts the rest, as 1.1.0 and 1.1.1 did.
+  first takes the next patch number and shifts the rest, as 1.1.0, 1.1.1 and 1.1.3 did.
 - **New work does not go into a backlog.** It takes a slot: at the end of the unconditional lines
-  (before the closeout), or ahead of something it outranks, with the reason written down. A 1.1.2
-  finding that needs a new public call takes a slot in the line it fits.
+  (before the closeout), or ahead of something it outranks, with the reason written down.
 - **A slot that adds a parser or a table reader ships with its own adversarial review** and rows in
   `programs/hostile_test.cyr`'s corpus and mutation loop. The full P(-1) recurs as **1.4.1**, the
   closeout over everything 1.2.0 – 1.4.0 added.
@@ -42,125 +40,9 @@ stability promise in [`docs/api/README.md`](../api/README.md):
 
 ---
 
-## ▶ Next — 1.1.2, the P(-1) audit (patch)
+## ▶ Next — 1.2.0, variation selectors (minor)
 
-**Why now.** The last full audit was **0.3.11** (2026-09-15; CHANGELOG [0.3.11]: eight lenses, 88 raw
-findings, every P0 / P1 reproduced by a running PoC before it was fixed, then a fresh review and
-mutation testing). It covered **4 modules, 1,331 lines** — `error`, `sfnt`, `glyf`, `cmap`. `src/` is
-now **13,175 lines**, and **16 modules arrived after it**: `hint.cyr` 4,680, `woff2.cyr` 1,605,
-`cff.cyr` 1,436, `var.cyr` 478, `gvar.cyr` 456, `gpos.cyr` 366, `hvar.cyr` 320, `name.cyr` 290,
-`vert.cyr` 249, `stat.cyr` 245, `kern.cyr` 226, `woff.cyr` 195, `cff2.cyr` 188, `os2.cyr` 149,
-`post.cyr` 91, `freeze.cyr` 19 (`wc -l src/*.cyr`; `git show 0.3.11:cyrius.cyml`). Each shipped with
-its suite, its refusals and, for hinting, FreeType's own outlines as the oracle — but no release since
-has run a multi-lens adversarial review, and **the hostile suite's mutation loop mutates only the
-embedded TrueType face** (the directory, `head` / `maxp` / `hhea`, `hmtx`, `loca`, `glyf`, `cmap`:
-`programs/hostile_test.cyr`'s header). CFF, CFF2, the variation tables, GPOS / `kern`, and both web
-containers — the two inputs most likely to arrive off a network — have never had a mutation sweep
-(`grep -cin woff programs/hostile_test.cyr` → **0**).
-
-A patch: it changes no surface. A fix that refuses an input a release accepted is named in the
-CHANGELOG ([`SECURITY.md`](../../SECURITY.md)).
-
-The P(-1), as sankoch and kashi run it (their `CLAUDE.md` § P(-1)), with 0.3.11's standard of proof:
-
-0. **Read** CHANGELOG 0.3.11 → 1.1.1 and this file.
-1. **Cleanliness** — CI's gates green at the pinned toolchain (they are at 1.1.1): `lint --strict`,
-   formatting in place, `vet`, `distlib --check`, the API-surface gate and the private-bundle probes,
-   zero-warning builds under both DCE modes, the aarch64 and AGNOS links.
-2. **Baseline** — `programs/bench_hotpath.cyr` (medians of interleaved runs) and binary sizes, into
-   the dossier.
-3. **Internal deep review** — one read-only adversarial lens per surface; every finding reproduced by
-   a probe before it is fixed (a sentinel differential or a guard page, as 0.3.11 proved its four
-   overreads):
-   - the hint interpreter (`src/hint.cyr`): stack, zone, storage and `cvt ` bounds; the 1,000,000
-     instruction budget and call depth 64 (`:110-111`); twilight sizing; composites; the glyph-range
-     rules;
-   - CFF and CFF2 charstrings (`src/cff.cyr`, `src/cff2.cyr`): INDEX offsets, the argument stacks
-     (48 / 513), subroutine recursion, `seac`, `blend`, FDSelect, the Private DICTs;
-   - the containers (`src/woff.cyr`, `src/woff2.cyr`): the table directories, the size and ratio
-     caps, the `glyf` / `loca` and `hmtx` transforms, the triplets, the `loca` rebuild, collections;
-   - variations (`src/var.cyr`, `src/gvar.cyr`, `src/hvar.cyr`): `fvar` / `avar`, the
-     ItemVariationStore and DeltaSetIndexMap readers, packed points and deltas, tuple counts, MVAR;
-   - layout, metrics and names (`src/gpos.cyr`, `kern.cyr`, `vert.cyr`, `os2.cyr`, `name.cyr`,
-     `post.cyr`, `stat.cyr`): coverage and class tables, offset chains, the UTF-16 and Mac Roman
-     decoders;
-   - the boundary: the `private` bundle against `docs/api/`, the sidecars, and 0.3.11's classes
-     re-checked against today's `sfnt` / `glyf` / `cmap`.
-4. **External research** — OpenType specification revisions, and FreeType's and google/woff2's
-   security fixes since each module was written, checked class by class against rekha's code.
-5. **The dossier** — `docs/audit/<date>-1.1.2-p-1.md`, rekha's first audit directory (0.3.11's record
-   is its CHANGELOG entry): findings graded HIGH / MEDIUM / LOW / INFO, each with its resolution or a
-   slot below; linked from `SECURITY.md`. **Done**:
-   [`docs/audit/2026-10-30-1.1.2-p-1.md`](../audit/2026-10-30-1.1.2-p-1.md). Its pass over the
-   review's unproven leads found a third HIGH (the WOFF2 `hmtx` transform's `loca` read), and its
-   *Not covered* names what the next audit starts with.
-6. **Tests from findings, and the tools the review needs** — each mutation-checked (the fix removed,
-   the test seen to fail):
-   - the mutation loop extended past the TrueType face: a CFF face, a CFF2 variable face, a `gvar` /
-     HVAR face, a WOFF and a WOFF2, built in code as the suites build them; **done**:
-     `programs/mutate_test.cyr`, seven seeds, the harness shared with hostile_test through
-     `programs/hb_harness.cyr`. Its first run found the WOFF2 size cap (`REKHA_WOFF2_MAXSIZE`);
-   - **a genuinely compressed WOFF2** through `programs/woff2_test.cyr`: sankoch 2.8.9's
-     `brotli_compress` / `brotli_compress_level` are in the pinned stdlib's `lib/sankoch.cyr`
-     ([the WOFF2 encoder issue](issues/2026-09-20-revisit-woff2-test-with-a-real-brotli-encoder-when-sankoch-2-8-1-lands.md),
-     unblocked at 1.1.1). ⚠ sankoch's encoder through sankoch's decoder is a round trip, not an
-     independent check; the issue names the reference-encoder fixture as the maintainer's call;
-     **done**: groups A, B, R and G run a third time over `brotli_compress` streams (293 checks);
-   - **`poison_alloc` through the `sd_alloc` seam** (cyrius 6.6.18, P6): `lib/poison.cyr`'s leading
-     and trailing redzones and A/B differential, installed with sadish's `sd_alloc_set` around the
-     mutation loop (an overwrite stops the harness with exit 86), beside the hand-built 4,096-byte
-     redzone differential it complements; **done**: `pz_hook` in `programs/hb_harness.cyr`, a
-     poisoned allocator over a growable arena reset after every mutant, one extra sweep per mutant
-     in both loops (hostile_test 8.6 s → 13.2 s). Measured: an outline block or a rebuilt WOFF2
-     one byte short — CFF, simple glyf, composite merge, WOFF2 — each stops the run with 86;
-   - **the bounds-checked mode** (cyrius 6.7.8, `--bounds` / `[build] bounds`) counted against
-     `src/`: it checks subscripts of typed arrays, `*T` and slices, and rekha's reads are
-     overwhelmingly `load8` .. `load64` on computed addresses (1,448 sites) beside a few dozen
-     fixed-size typed-array locals (`var m: i64[6]`, `src/cff.cyr:498`). Decide whether it earns a
-     CI leg. **Decided: no leg.** MEASURED at 1.1.2: `--bounds` grows every binary by the same
-     40 bytes (smoke 23,296 → 23,336, cff_test 232,808 → 232,848, hostile_test 739,424 → 739,464) —
-     its runtime handler and not one check, because rekha reads through `load8` .. `load64` on
-     computed addresses (1,350 sites) and reaches its 75 typed-array locals by address arithmetic,
-     neither of which the mode sees. The suites pass under it unchanged. Revisit if `src/` ever
-     indexes a typed array by subscript.
-7. **Post-review benchmarks** — the fixes cost what the dossier says they cost.
-8. **Documentation audit** — README, CONTRIBUTING, SECURITY, `docs/api/`, the ADRs, and the source
-   comments that cite this file.
-9. **Scaffold** — the same pass's cleanup:
-   - **the nine internals with no call site** (execution coverage, 1.1.1): the seven table-directory
-     accessors `rekha_w2_ent_tag` .. `rekha_w2_ent_ooff` (1.1.1: `src/woff2.cyr:182-188`),
-     `rekha_hint_trig_atan` (1.1.1: `src/hint.cyr:3834`; `rekha_hint_vlen` keeps no angle, `:3850`)
-     and `rekha_cff2_regions` (1.1.1: `src/cff2.cyr:74`) — each removed or given the caller it was
-     written for.
-     None is public; **done**: all nine removed — each one's fields or values are read inline where
-     they are needed, and `rekha_hint_vlen` keeps no angle for the table to serve;
-   - **the harness's eight leaves into a `[test] stdlib`** (cyrius 6.7.6): today they resolve partly
-     from `lib/` (`syscalls`, `alloc`, `string`) and partly from the toolchain snapshot, recorded only
-     in `programs/prelude.cyr`. CI's leaf pin proves nothing leaks into a sidecar either way.
-     **Done**: `cyrius.cyml` `[test] stdlib` names the eight plus `sync` / `sankoch`. MEASURED at the
-     6.7.18 pin: `lib/` 17 → 36 files, all in `cyrius.lock`; every program's binary byte-identical;
-     `dist/*.deps` unchanged (cyrius keeps a `[test]` leaf out of builds and sidecars);
-
-**Known going in** — found while writing this ladder, each checked:
-
-- ⛔ **A CFF / CFF2 charstring refusal answers `REKHA_OK`.** `rekha_cff_load` returns
-  `rekha_outline_empty()` on `RC_BAD` without recording a code (`src/cff.cyr:1577`, the sites at
-  `:827`, `:926`-`:1107`), so `rekha_load_glyph` hands back a blank and a clean error slot — where
-  `docs/api/outline.md` (`rekha_load_glyph`) and `src/glyf.cyr:656` promise *"REKHA_OK then means the
-  blank was real"*. A documented answer measured wrong: a fix, here. **Fixed:** `rekha_cff_refused`
-  names it — OOM `"point cap"` / `"operator budget"`, else BAD_GLYF `"charstring"`
-  (`programs/cff_test.cyr`).
-- **The sadish floor is stated two ways**: `docs/api/README.md:116` says 0.11.2; `README.md:309` and
-  `cyrius.cyml:123` say 0.9.0. One is the fact. **Fixed:** 0.9.0 — `docs/api/README.md`'s 0.11.2
-  was the pin at the freeze. MEASURED: `programs/dist_test.cyr` links and passes from sadish 0.7.1
-  (0.7.0 has no `sd_path_new_cap`, which README dated 0.7.2); README and `cyrius.cyml` now say both.
-- **Two stale citations of this file**: `src/var.cyr:12` says HVAR and MVAR *"are not read"*
-  (`rekha_mvar_delta` is `src/hvar.cyr:392`, shipped 0.6.0); `scripts/metrics_var_diff.py:198` says
-  rekha does not read `name` (shipped 0.6.2). **Fixed**, with three more headers the audit found
-  stale (`src/os2.cyr`'s `post`, `src/hvar.cyr`'s map list, `src/var.cyr`'s DeltaSetIndexMap).
-
-**Exit:** every HIGH and MEDIUM fixed here with a regression test; each LOW and INFO fixed or given a
-slot below; the dossier committed and linked.
+The first slot of the ladder below.
 
 ---
 
@@ -189,7 +71,8 @@ one-off.
   `programs/hint_glyph_vectors.cyr` are transcriptions regenerated by hand, and the whole-face sweep
   (`scripts/hint_glyph_diff.py sweep`, 26,200 loads, 0 differ) never runs in CI. A pinned 2.14.x build
   in the scheduled job turns both into regenerate-and-diff gates.
-- **The corpus sweeps** — CFF (405 faces, 5,093,070 glyphs), WOFF2 (280 files, 111,732 glyphs),
+- **The corpus sweeps** — CFF (405 faces, 5,093,070 glyphs), WOFF2 (280 files, 111,732 glyphs;
+  `scripts/woff2_diff.py`, committed at 1.1.3, needs fontTools and `brotli`),
   `cmap` (92 faces), the 165 + 50 hinted host faces — need fonts that are not committed (size,
   licensing). Decide on a licence-clean mini-corpus with committed digests, or record why not.
 
@@ -391,8 +274,8 @@ The rule: a missing sibling capability gets a filed proposal plus a line here �
 
 `COLR` v1 (1.9.0) files its sadish proposal the day a consumer asks for it.
 
-⭐ **Closed, for the record:** the WOFF2 encoder filing was unblocked at 1.1.1 (sankoch 2.8.4 shipped
-the encoder; the 6.7.18 stdlib carries 2.8.9) and is slotted in 1.1.2. Both earlier rekha filings
+⭐ **Closed, for the record:** the WOFF2 encoder filing (sankoch 2.8.4 shipped the encoder; rekha's
+suite took it at 1.1.2, and 1.1.3 re-ran the fontTools differential and archived the filing). Both earlier rekha filings
 against sankoch shipped in 2.8.0 — the Brotli decoder and the profile bundles that could not link —
 and all three against cyrius shipped: the test-only-leaf channel (6.6.18 option 2, ADR 0010), RUN
 programs as a coverage corpus (6.6.17), and `fuzz --poison` following a custom allocator seam
@@ -440,5 +323,5 @@ Non-goals. Taking one on would change what rekha is.
 - **What rekha reads today** → [`../../README.md`](../../README.md), *Scope*
 - **The API and its promise** → [`../api/README.md`](../api/README.md)
 - **The threat model and supported versions** → [`../../SECURITY.md`](../../SECURITY.md)
-- **Open filings** → [`issues/`](issues/)
+- **Filings** → [`issues/`](issues/) (closed ones in [`issues/archived/`](issues/archived/))
 - **The dependency floors and why** → [`../../README.md`](../../README.md), *Dependencies*

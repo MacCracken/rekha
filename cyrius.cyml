@@ -5,7 +5,7 @@ description = "rekha (रेखा — line/outline) — pure-Cyrius vector/outl
 license = "GPL-3.0-only"
 repository = "https://github.com/MacCracken/rekha"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 # rekha is a library — no CLI binary. `cyrius build` targets a smoke
 # program that links the full include chain to prove lib.cyr parses clean.
@@ -107,20 +107,21 @@ modules = [
 #
 # sankoch is deliberately NOT here: rekha's base build never calls it. WOFF 1.0 and WOFF2
 # (src/woff.cyr, src/woff2.cyr, [lib.woff]) resolve `sync` + `sankoch` from the toolchain pin in
-# their own tests. The 6.7.18 snapshot carries sankoch 2.8.9, whose `brotli_decompress_capped` and
+# their own tests. The 6.7.24 snapshot carries sankoch 2.10.2, whose `brotli_decompress_capped` and
 # `[lib.woff]` profile (the zlib modules PLUS Brotli, sankoch ADR 0001-brotli-decoder-placement.md)
 # src/woff2.cyr has consumed since 0.4.6. No decoder signature changed since 2.8.0; 2.8.6's
 # hardening made DEFLATE refuse five classes of malformed stream zlib also refuses and fixed
 # shared-table and locking faults (sankoch CHANGELOG 2.8.6), and rekha's WOFF suites print what they
-# did on 2.8.3. It also carries sankoch's Brotli ENCODER (2.8.4+, first folded at cyrius 6.7.11) —
-# the WOFF2 issue under docs/development/issues/ is unblocked. The published floor for
+# did on 2.8.9. It also carries sankoch's Brotli ENCODER (2.8.4+, first folded at cyrius 6.7.11),
+# which only the suites call (1.1.2). The published floor for
 # dist/rekha-woff.cyr stays sankoch >= 2.8.0.
 stdlib = ["string"]
 
 # The harness's leaves (1.1.2). `cyrius deps` vendors them into lib/ and hashes them into
 # cyrius.lock, so the suites build from pinned files instead of whatever the toolchain snapshot
 # holds; cyrius never adds them to a build's scope or to a dist sidecar. MEASURED at the 6.7.18
-# pin: lib/ 17 -> 36 files, every program's binary byte-identical, dist/*.deps unchanged.
+# pin: lib/ 17 -> 36 files, every program's binary byte-identical, dist/*.deps unchanged. 39 files at
+# 6.7.24: its leaves include alloc_scope, chrono and freelist.
 # alloc and syscalls arrive through sadish's sidecar too; they are named so a smaller sidecar
 # cannot take them from the harness.
 [test]

@@ -5,6 +5,99 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.3] - 2026-12-24 — the 6.7.24 pin
+
+A patch release: the toolchain pin moves **6.7.18 → 6.7.24**, and the last open filing closes. **No
+public name, signature or documented answer changed**: `docs/api/surface.txt` is byte-identical to
+1.1.2's, and so are the code lines of both bundles — `dist/` differs from 1.1.2's in its version
+headers and one comment. sadish stays 0.12.1 (its newest tag), and neither published sidecar moved
+(base: none; WOFF: `sankoch`). Moving from 1.1.2 is a tag change.
+
+### Changed — cyrius 6.7.18 → 6.7.24
+
+- `[package].cyrius` **6.7.18 → 6.7.24**. `scripts/ci-install-cyrius.sh` carries the new committed
+  hashes, verified the same three ways: `install.sh` from the `6.7.24` tag ref is byte-equal to
+  `git show 6.7.24:scripts/install.sh` (`a58e37cc…`); both release tarballs equal their `.sha256`
+  sidecars and their `SHA256SUMS` lines (x86_64 `dfb669a9…`, aarch64 `5375e2ee…`); `cyrsign verify`
+  accepts `SHA256SUMS.sig` against `keys/cyrius-release.ed25519.pub` at the tag (`adbde6b1…4008`,
+  unchanged) and refuses a copy with one byte changed. The script ran end to end into a throwaway
+  `HOME`: its `lib/`, `cycc`, `cyrius`, `cyrfmt` and `cyrlint` are byte-identical to the install every
+  measurement below ran on. The older hashes stay for a bisect.
+- **The 6.7.19 – 6.7.24 migration notes were checked against the source by construct.** What they
+  give a new meaning is mostly what rekha does not use: **zero** `struct`, `Str`, float, generic,
+  closure, `match`, `for … in`, `mod`, `#inline`, `#derive`, `vec_*`, `map_*`, `fncallN`, typed-pointer
+  or `asm` sites in `src/`, `programs/` or `fonts/face_data.cyr` (comments and strings stripped). What
+  rekha does use — growable arenas, `poison_*`, `memcpy` / `memset`, `&fn`, a top-level
+  `var exit_code = main();` — was read note by note; none changes an answer here, and the suites agree.
+- `lib/` re-resolved clean: **36 → 39 files**. `alloc_scope`, `chrono` and `freelist` arrive as
+  includes of leaves the harness already names; of the 36, 33 hashes change and 3 do not
+  (`args_agnos`, `fnptr`, `sadish`).
+- The stdlib's sankoch goes **2.8.9 → 2.10.2**. The signatures of its `brotli_decompress*` and
+  `zlib_decompress*` are unchanged, and `woff_test` (124 checks) and `woff2_test` (305) print what they
+  printed at 1.1.2. The published floor for `dist/rekha-woff.cyr` stays **sankoch >= 2.8.0**.
+- **Consumers stay on 6.6.6+**, re-measured: two scratch consumers pinned to cyrius **6.6.6** and
+  sadish **0.11.2** build both bundles, the public probe links with no warning or error, and three
+  internals are refused `is private to its file`.
+
+### Added — `scripts/woff2_diff.py`, and the WOFF2 encoder issue is CLOSED
+
+- 0.4.6 measured rekha's WOFF2 reconstruction against fontTools on every `.woff2` on the dev host and
+  did not commit the tool. `scripts/woff2_diff.py` is that differential: each unique file is
+  decompressed by fontTools to a reference SFNT, both sides open through rekha's own loader, and every
+  glyph's error code, advance, left side bearing and outline is compared, with the glyph count,
+  `unitsPerEm` and the cmap over U+0000..U+2FFFF. A dev-host tool like `scripts/kern_diff.py`: it needs
+  fontTools and `brotli`, and CI does not run it.
+- **MEASURED against fontTools 4.69.1 and Google's brotli 1.2.1: 280 unique files, 280 identical;
+  111,732 glyphs, 0 mismatched** — 0.4.6's counts, on sankoch 2.10.2's decoder. None of the 280
+  transforms `hmtx`, so 13 host TrueType faces were encoded by fontTools with `glyf`, `loca` and `hmtx`
+  all transformed: 13 of 13 identical, 33,536 glyphs.
+- The script was seen to fail: with one triplet base off by one it reports 20 of 20 files, and with the
+  `hmtx` rebuild reading yMin for xMin exactly the 13 files that carry that transform, rc 1 both times.
+- That was the filing's last step (1.1.2 took the first three), so
+  [the issue](docs/development/issues/archived/2026-09-20-revisit-woff2-test-with-a-real-brotli-encoder-when-sankoch-2-8-1-lands.md)
+  is archived and **no filing is open**. ⚠ CI still sees only streams sankoch compressed; a
+  licence-clean corpus in CI is the roadmap's 1.2.1.
+
+### Measured
+
+- **Every CI gate, replayed from the workflow's own `run:` blocks** in clean clones with this change
+  committed: the lock gate, `lint --strict`, formatting in place, `vet`, `distlib --check`, the
+  API-surface gate and both bundles' probes, the leaf pin, the four regeneration gates, the aarch64 and
+  AGNOS link checks, the syscall scan, the docs job. Smoke and all 36 RUN suites pass under
+  `CYRIUS_DCE=0` and `1` (74 of 74, no `warning` in any build log).
+- **Output does not move, but for one line.** The 74 runs (smoke and 36 suites, both DCE modes), 1.1.2
+  on 6.7.18 against 1.1.3 on 6.7.24, print byte-identical stdout except `mutate_test`'s `woff2z` row.
+  That seed is compressed at run time by the stdlib's sankoch, whose newer encoder packs it into 655
+  bytes instead of 685, so the 1,000 mutants fall on other bytes (opened 27 → 50, decoded 198 → 368);
+  still 0 A/B differences.
+- What the pin saves, in bytes (no binary grew):
+
+  | | 6.7.18 (1.1.2) | 6.7.24 (1.1.3) | |
+  |---|---:|---:|---|
+  | smoke, `CYRIUS_DCE=1` (CI's build) | 23,296 | **8,712** | **−62.6%** |
+  | smoke, no DCE | 539,392 | 438,064 | −18.8% |
+  | smoke and the 36 suites, DCE off | 28,092,264 | 24,096,704 | −14.2% |
+  | the same 37, DCE on | 11,671,400 | 9,349,320 | −19.9% |
+  | smoke, `--aarch64` | 666,288 | 597,808 | −10.3% |
+  | smoke, `--agnos` | 556,264 | 454,576 | −18.3% |
+
+- In time: `programs/bench_hotpath.cyr`, the median of 7 interleaved runs of each build, is lower on
+  every row (`rekha_load_glyph` 1,108 → 794 ns; the 54-character label 203 → 140 µs). ⚠ The host was
+  busy with other work, so read the direction and not the sizes.
+- Execution coverage: **469 of 469** functions entered, 36 runs, 0 failed (456 of 465 at 1.1.1; 1.1.2
+  removed the nine with no call site). Text coverage reads 207 of 469.
+- `cyrius fmt --check` re-measured on 6.7.24: exits 1 on a mis-indented copy of `src/error.cyr`, 0 on
+  the original; formatting in place restores it byte for byte.
+
+### Docs
+
+- `docs/development/roadmap.md`: the shipped 1.1.2 section leaves, by that file's own rule (its record
+  is the 1.1.2 entry below and the dossier, whose *Plan* pointer now names the tag); next is 1.2.0.
+- README, `CONTRIBUTING.md`: the 6.7.24 pin, sankoch 2.10.2, which scripts need fontTools.
+- Comments that cited the 6.7.18 snapshot as current, or said `programs/woff2_test.cyr` does not use
+  sankoch's encoder (it has since 1.1.2): `cyrius.cyml`, `src/woff.cyr`, `programs/woff2_test.cyr`,
+  `.github/workflows/ci.yml`.
+
 ## [1.1.2] - 2026-10-30 — the P(-1) audit
 
 A patch release: the first full audit since 0.3.11, recorded in

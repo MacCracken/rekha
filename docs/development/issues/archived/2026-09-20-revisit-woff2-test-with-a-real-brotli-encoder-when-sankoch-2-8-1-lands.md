@@ -1,6 +1,8 @@
 # Revisit the WOFF2 suite with a REAL Brotli encoder once sankoch's encoder lands (now 2.8.4)
 
-**Status:** ✅ **RESOLVED at 1.1.2** (steps 1–3 below; step 4 not re-run — see the 1.1.2 note).
+**Status:** 🟢 **CLOSED by rekha 1.1.3** (2026-12-24, cyrius 6.7.24, sankoch 2.10.2). Steps 1–3 were
+taken at 1.1.2; step 4, the differential against fontTools, was re-run at 1.1.3 and is now a
+committed script. See *Closed* below.
 Was: 🟢 OPEN and UNBLOCKED — nothing is waited on; the steps below can be taken.
 Reviewed 2026-10-30 at rekha 1.1.1: the cyrius 6.7.18 pin carries sankoch 2.8.9, encoder included.
 Reviewed 2026-10-29 at 1.1.0: sankoch 2.8.4 had shipped the encoder, and rekha's 6.7.9 pin predated
@@ -21,6 +23,25 @@ follow-up, recorded so the gap does not quietly become permanent.
 and every step of the plan below is additive. Every claim 0.4.6 makes is true; one class of input
 is reached today only by a measurement that CI cannot run.
 
+## Closed 2026-12-24 (rekha 1.1.3, cyrius 6.7.24)
+
+- **Step 4, re-run.** `scripts/woff2_diff.py` (new: 0.4.6's differential was never committed) over
+  every WOFF2 on the dev host, against **fontTools 4.69.1 and Google's brotli 1.2.1**: **280 unique
+  files, 280 identical; 111,732 glyphs, 0 mismatched** — error code, advance, left side bearing and
+  outline per glyph, glyph count, `unitsPerEm` and cmap per file. The counts and the reference SFNTs'
+  total (32,334,048 B) are 0.4.6's.
+- **The `hmtx` transform, which that corpus never reaches** (0 of the 280 carry it). 13 host TrueType
+  faces encoded by fontTools with `glyf`, `loca` and `hmtx` all transformed: **13 of 13 identical,
+  33,536 glyphs**.
+- **The script can fail.** One triplet base off by one: 20 of 20 files reported, rc 1. The `hmtx`
+  rebuild reading yMin for xMin: exactly the 13 files that carry the transform, rc 1.
+- **The independence caveat, answered.** Those streams come from other encoders, and the reference
+  inflates them with Google's decoder, so a mistake sankoch's two halves shared would show here. CI
+  still sees only sankoch's own streams. Whether to commit a licence-clean corpus is the roadmap's
+  1.2.1, not this filing's.
+- Steps 1–3 hold on the new pin: `woff2_test` prints what it printed at 1.1.2 (305 checks) on
+  sankoch 2.10.2, both DCE modes.
+
 ## Resolved 2026-10-30 (rekha 1.1.2, cyrius 6.7.18)
 
 - **Step 1, taken.** `programs/woff2_test.cyr` has the third variant: `g_w2_compress = 1` sends the
@@ -35,7 +56,7 @@ is reached today only by a measurement that CI cannot run.
 - **Also (1.1.2):** `programs/mutate_test.cyr` takes a Brotli-compressed WOFF2 (`woff2z`) and a
   stored, transformed one (`woff2x`) through 1,000 mutants each; its first run found the declared
   size cap rekha now enforces (`REKHA_WOFF2_MAXSIZE`, 64 MB, FreeType's).
-- **Step 4, NOT re-run.** fontTools is not on the dev host this release ran on, so the 280-file
+- **Step 4, NOT re-run** (at 1.1.2; re-run at 1.1.3, above). fontTools is not on the dev host this release ran on, so the 280-file
   differential against fontTools 4.65.0 is still dated 0.4.6. ⚠ The independence caveat stands: an
   encoder and decoder from one author can share a mistake; the reference-encoder fixture remains
   the maintainer's call.

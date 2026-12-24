@@ -4,9 +4,8 @@
 # ⭐ THE CONTAINERS ARE BUILT HERE, FROM THE EMBEDDED FACE — no converted font is committed. That
 # takes two things sankoch cannot do for us:
 #   1. ⛔ sankoch DECODED Brotli and did not encode it when this was written (through 2.8.3). Its
-#      encoder shipped in 2.8.4, and the 6.7.18 stdlib this repo pins from 1.1.1 carries it (2.8.9:
-#      `brotli_compress`), but this suite does not use it yet (docs/development/issues/2026-09-20-…,
-#      now unblocked). So this file
+#      encoder shipped in 2.8.4, and from 1.1.2 groups A, B, R and G run once more over streams it
+#      compressed (g_w2_compress, below). The stored form stays the gate under them: this file
 #      emits RFC 7932 STORED meta-blocks — the uncompressed form — by hand, and group S proves the
 #      emitter against sankoch's own decoder before any of it is trusted. That is exactly what the
 #      roadmap meant by testing WOFF2 "on transformed-but-uncompressed tables": the TABLES get the
@@ -221,11 +220,12 @@ fn known_index(tag): i64 {
 }
 
 var g_blk = 0;         # the table-data block, before it is stored into a Brotli stream
-# ⭐ THE THIRD CONTAINER VARIANT (1.1.2; docs/development/issues/2026-09-20-revisit-woff2-test-...):
+# ⭐ THE THIRD CONTAINER VARIANT (1.1.2; docs/development/issues/archived/2026-09-20-revisit-…):
 # 1 = the block goes through sankoch's Brotli ENCODER, so groups A, B, R and G run once more over a
 # genuinely compressed stream — prefix codes, context maps, block switching, back-references, all
 # of what a stored stream never reaches. ⚠ sankoch's encoder through sankoch's decoder is a round
 # trip, not an independent check; the stored emitter stays the gate (group S) and an accepted form.
+# The independent check is scripts/woff2_diff.py: other encoders' streams, fontTools' answer (1.1.3).
 var g_w2_compress = 0;
 var g_tmp = 0;         # the transformed glyf under construction
 var g_out = 0;         # the rebuilt SFNT

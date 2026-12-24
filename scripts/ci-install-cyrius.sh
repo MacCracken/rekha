@@ -44,6 +44,13 @@ esac
 tarball="cyrius-${version}-${arch}-${os}.tar.gz"
 
 # ── Committed hashes ────────────────────────────────────────────────────────────────────────────
+# 6.7.24, measured 2026-12-24 (rekha 1.1.3), the same three ways as 6.7.18 below:
+#   install.sh  = raw.githubusercontent.com/MacCracken/cyrius/6.7.24/scripts/install.sh, byte-equal
+#                 to `git show 6.7.24:scripts/install.sh` in a local cyrius clone.
+#   tarballs    = releases/download/6.7.24/<tarball>; each equals its published .sha256 sidecar and
+#                 its line in SHA256SUMS, whose Ed25519 signature `cyrsign verify` accepted against
+#                 keys/cyrius-release.ed25519.pub at the 6.7.24 tag (adbde6b1…4008, unchanged) and
+#                 refused on a copy with one byte changed.
 # 6.7.18, measured 2026-10-30 (rekha 1.1.1), the same three ways as 6.7.9 below:
 #   install.sh  = raw.githubusercontent.com/MacCracken/cyrius/6.7.18/scripts/install.sh, byte-equal
 #                 to `git show 6.7.18:scripts/install.sh` in a local cyrius clone.
@@ -70,7 +77,7 @@ tarball="cyrius-${version}-${arch}-${os}.tar.gz"
 #   tarball     = releases/download/6.6.6/<tarball>; equals the published .sha256 sidecar and its
 #                 line in SHA256SUMS, whose Ed25519 signature `cyrsign verify` accepted against
 #                 keys/cyrius-release.ed25519.pub (adbde6b1…4008).
-# The 6.7.9, 6.6.20, 6.6.6 and 6.6.4 entries are kept so a bisect or a revert to an earlier pin still
+# The 6.7.18, 6.7.9, 6.6.20, 6.6.6 and 6.6.4 entries are kept so a bisect or a revert to an earlier pin still
 # installs.
 # ⛔ CVE-44 (fixed in 6.6.6's own installer): through 6.6.5 install.sh staged the tarball and its
 # signature inputs at FIXED /tmp names, so a local user could swap them between download and verify.
@@ -79,6 +86,7 @@ tarball="cyrius-${version}-${arch}-${os}.tar.gz"
 # not to pin below 6.6.6.
 installer_sha256() {
     case "$1" in
+        6.7.24) echo a58e37cc80839a0b94ad60f04f42a28e4c921412d0a4396f89bbe43cf0c74ef7 ;;
         6.7.18) echo 28515fca7a89c31b1dfed2b0d605b7fdc9f877954b6d392ffd4d4df87ac8f5f7 ;;
         6.7.9) echo b30e0a4553468049dded1f280db1e26647efbfba0e4ebc53fee533b1c4758e0f ;;
         6.6.20) echo 099f628e898f8bde1c0fde4660b7fcaf54fbd5e5f501a2750b95e397b4211b61 ;;
@@ -89,6 +97,8 @@ installer_sha256() {
 }
 tarball_sha256() {
     case "$1" in
+        cyrius-6.7.24-x86_64-linux.tar.gz) echo dfb669a976a457985510dcd90999e541449c625b1624e2351205d9541757be38 ;;
+        cyrius-6.7.24-aarch64-linux.tar.gz) echo 5375e2ee83b84af853246311bd6678b5d80c654428efe5ceb7784f6612972048 ;;
         cyrius-6.7.18-x86_64-linux.tar.gz) echo 1411e773c565ebcc5d9995e4920dedc9ff9d848babe0a570fd347c81702c47fe ;;
         cyrius-6.7.18-aarch64-linux.tar.gz) echo 89d84a155b1bedad4c0f9609e4514d97ce731affab668454e67368324b173195 ;;
         cyrius-6.7.9-x86_64-linux.tar.gz) echo b517a00490a5872770edda83d688c751f6541b1cce200d35895ec4e4bb568f78 ;;

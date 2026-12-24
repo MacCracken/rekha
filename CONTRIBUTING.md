@@ -7,7 +7,7 @@ call. In 1.x a change to the surface is an ADDITION, never anything else.
 
 ## Toolchain
 
-- cyrius **6.7.18**, pinned in `cyrius.cyml` (`[package] cyrius`); consumers need 6.6.6+ for the
+- cyrius **6.7.24**, pinned in `cyrius.cyml` (`[package] cyrius`); consumers need 6.6.6+ for the
   visibility keywords ([ADR 0009](docs/adr/0009-the-freeze.md)), and the sidecars are what
   6.6.18's compile-verify proves ([ADR 0010](docs/adr/0010-the-zero-leaf-sidecar.md)).
   `cyrius --version` first. A pin move updates `scripts/ci-install-cyrius.sh`'s hashes in the
@@ -15,7 +15,8 @@ call. In 1.x a change to the surface is an ADDITION, never anything else.
 - sadish at the tag `[deps.sadish]` pins (0.12.1); `cyrius deps` vendors it into `lib/`. A local
   `path = "../sadish"` beside the tag is used only under `CYRIUS_LOCAL=1` (cyrius 6.7.6+) and is
   never committed.
-- python3 for the scripts under `scripts/` (no third-party modules); the hinting oracles need
+- python3 for the scripts under `scripts/` (no third-party modules for the ones CI runs; the
+  `*_diff.py` differentials need fontTools, and `woff2_diff.py` also `brotli`); the hinting oracles need
   the host's `libfreetype` **2.14.x** — CI's is 2.13.2, so those never run in CI.
 
 ## Build and test

@@ -1,6 +1,6 @@
 # rekha
 
-Version: 1.1.2
+Version: 1.1.3
 
 **rekha** (रेखा — Sanskrit/Hindi: *line / outline / contour / stroke*) is
 a pure-Cyrius vector/outline font subsystem for AGNOS. It parses
@@ -254,6 +254,7 @@ call lands in a minor, a fix measured against the font or FreeType in a patch):
 | ~~**1.0.0 — lock it in**~~ | **Shipped.** The freeze consumed — crab and dhancha build against the `private` 0.9.0 bundle and crab's QEMU face test drew through it — and a release with no surface change: `docs/api/surface.txt` is byte-identical to 0.9.0's across a cyrius 6.6.6 → 6.6.20 move. Refuse-don't-guess is kept for the line (ADR 0002). |
 | ~~**1.1.0 / 1.1.1 — the 6.7 line**~~ | **Shipped.** cyrius 6.7.9 and sadish 0.12.0, then 6.7.18 and 0.12.1 — each with `docs/api/surface.txt` byte-identical and every suite's output byte-identical to the release before. |
 | ~~**1.1.2 — the P(-1) audit**~~ | **Shipped.** The first full audit since 0.3.11: three out-of-bounds reads fixed (CFF FDSelect, a short STAT, the WOFF2 `hmtx` transform's `loca`) and 21 MEDIUM, 39 LOW and 6 INFO findings, each fixed with a mutation-checked test, corrected in the docs, or recorded as a divergence from FreeType. `programs/mutate_test.cyr` and `poison_alloc` now run in CI. No surface change. [The dossier](docs/audit/2026-10-30-1.1.2-p-1.md). |
+| ~~**1.1.3 — the 6.7.24 pin**~~ | **Shipped.** cyrius 6.7.24, no surface change and no code change in either bundle. The WOFF2 differential against fontTools is a committed script, `scripts/woff2_diff.py` — 280 host files, 111,732 glyphs, 0 mismatched — which closed the last open filing. |
 | ▶ **1.2.x — the formats still refused or skipped** | `cmap` format 14 variation selectors (1.2.0); the reference differentials in CI (1.2.1); `cmap` 2 / 8 / 10, the Expert charsets and CFF2 FDSelect 4, `kern` format 2. |
 | **1.3.x — metrics for composites and variable fonts** | Resolvers beside the O(1) readers — `USE_MY_METRICS`, `gvar` phantom advances, the HVAR rsb map, GPOS kerning that follows the axes (1.3.0); `avar` 2.0's variation store (1.3.1). |
 | **1.4.x — the web containers, completed** | `_why` twins for the container opens, the metadata and private blocks, one inflate per WOFF2 collection (1.4.0); the 1.2 – 1.4 closeout P(-1) (1.4.1). |
@@ -348,9 +349,9 @@ and drew it with sadish 0.11.2 — the face path end to end, on AGNOS.
   and pins in `cyrius.lock` and which never reaches a build's scope or a sidecar.
 - **sankoch** — only for the web containers, and only through `dist/rekha-woff.cyr`:
   `zlib_decompress_capped` for WOFF 1.0 (sankoch >= 2.7.13) and `brotli_decompress_capped` for
-  WOFF2 (**>= 2.8.0**, which is the floor for that bundle as of 0.4.6; the cyrius 6.7.18 stdlib
-  ships 2.8.9 — no decoder signature changed since 2.8.0, 2.8.6 made DEFLATE refuse five classes of
-  malformed stream zlib also refuses, and rekha's WOFF suites print what they did on 2.8.3). The
+  WOFF2 (**>= 2.8.0**, which is the floor for that bundle as of 0.4.6; the cyrius 6.7.24 stdlib
+  ships 2.10.2 — no decoder signature changed since 2.8.0, 2.8.6 made DEFLATE refuse five classes of
+  malformed stream zlib also refuses, and rekha's WOFF suites print what they did on 2.8.9). The
   bundle's requires block
   includes `lib/sankoch.cyr` itself; a consumer brings `lib/sync.cyr`, which sankoch needs.
   ⭐ **Both rekha filings against sankoch are closed in 2.8.0**, which is what the 0.4.5 toolchain
@@ -364,7 +365,7 @@ and drew it with sadish 0.11.2 — the face path end to end, on AGNOS.
   profile bundle, so the profile fix is a consumer's good news rather than a gate here.
   `dist/rekha.cyr` needs no sankoch.
 
-The toolchain pin is `cyrius = "6.7.18"`; consumers need 6.6.6 or later.
+The toolchain pin is `cyrius = "6.7.24"`; consumers need 6.6.6 or later.
 
 ## Quick Start
 
