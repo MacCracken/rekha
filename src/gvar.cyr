@@ -279,7 +279,7 @@ var REKHA_GVAR_UNITS = 65;          # + one i64 after them: the work budget left
 # load is refused, OOM "gvar budget".
 # ⭐ This is the only limit on tuples since 1.2.6. There was a count of 512 as well, and a glyph with one more
 # drew its default instance without a word; the format allows 4,095.
-var REKHA_GVAR_MAXWORK = 2131968;   # 512 * (REKHA_VAR_MAXAXES + REKHA_GVAR_SCRATCH)
+var REKHA_GVAR_MAXWORK = 2131968;   # 512 * (64 + REKHA_GVAR_SCRATCH)
 
 fn rekha_gvar_scratch(font): i64 {
     var sc = load64(font + 344);

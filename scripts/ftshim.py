@@ -230,6 +230,7 @@ def _bind():
     lib.FT_Get_Advance.argtypes = [FT_Face, ctypes.c_uint, ctypes.c_int32, P(ctypes.c_long)]
     lib.FT_Set_Var_Design_Coordinates.argtypes = [FT_Face, ctypes.c_uint, P(ctypes.c_long)]
     lib.FT_Get_Var_Blend_Coordinates.argtypes = [FT_Face, ctypes.c_uint, P(ctypes.c_long)]
+    lib.FT_Set_Var_Blend_Coordinates.argtypes = [FT_Face, ctypes.c_uint, P(ctypes.c_long)]
     lib.FT_Get_Char_Index.restype = ctypes.c_uint
     lib.FT_Get_First_Char.argtypes = [FT_Face, P(ctypes.c_uint)]
     lib.FT_Get_First_Char.restype = ctypes.c_ulong
@@ -396,6 +397,14 @@ def blend_axes(face, n):
     if rc:
         raise FTError("FT_Get_Var_Blend_Coordinates", rc)
     return list(a)
+
+
+def put_axes(face, coords):
+    """Put a variable face where blend_axes would then answer `coords`: past avar."""
+    a = (ctypes.c_long * len(coords))(*coords)
+    rc = _LIB.FT_Set_Var_Blend_Coordinates(face.handle, len(coords), a)
+    if rc:
+        raise FTError("FT_Set_Var_Blend_Coordinates", rc)
 
 
 def characters(face):

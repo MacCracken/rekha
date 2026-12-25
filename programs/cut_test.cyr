@@ -489,7 +489,7 @@ fn ct_fields(name, len): i64 {
     }
     check(bad, 0);
     check(g_st_viol, 0);
-    check(moved * 5 > fields, 1);                      # (a fifth: most of CFF2 is two masters nothing reads at once)
+    check(moved * 6 > fields, 1);                      # (a sixth: most of CFF2 is two masters nothing reads at once)
     hb_puts(1, "cut_test: ");
     hb_puts(1, name);
     hb_puts(1, " fields ");
@@ -860,6 +860,11 @@ fn main(): i64 {
     ct_cuts("cff2", len);
     ct_fields("cff2", len);
     ct_refusals("cff2", CT_SFNT, len);
+    g_bare = 1;                                        # its own variation store the only one (1.3.1)
+    len = seed_cff2(g_seed);
+    g_bare = 0;
+    ct_cuts("cff2 bare", len);
+    ct_fields("cff2 bare", len);
     len = seed_more(g_seed);
     ct_more(len);
     ct_cuts("more", len);

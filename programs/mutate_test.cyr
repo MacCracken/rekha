@@ -5,7 +5,7 @@
 # not carry had never been mutated — CFF and CFF2 charstrings and their DICTs and INDEXes, the
 # variation tables (fvar, avar, gvar, HVAR, MVAR and the ItemVariationStore), GPOS and legacy kern,
 # name / post / OS/2, the hinting tables' programs, and both web containers, the inputs most likely
-# to arrive off a network. Ten seeds, each built in code (programs/seed_fonts.cyr):
+# to arrive off a network. Eleven seeds, each built in code (programs/seed_fonts.cyr):
 #
 #   cff     an 'OTTO' face: hint operators, every curve operator, local and global subroutines,
 #           all four flexes, seac, a width; legacy kern, name, post, OS/2
@@ -14,11 +14,13 @@
 #   expert  the cff face behind the predefined Expert charset, its seac through it (1.2.4)
 #   cff2    a CFF2 variable face: blend, vsindex, subroutines, hint masks, two Font DICTs behind a
 #           format 4 FDSelect (1.2.4); fvar, avar, HVAR, MVAR
+#   bare    the cff2 face with no HVAR, MVAR or Private vsindex: no other store, no refusal before its own (1.3.1)
 #   gvar    a TrueType variable face: simple glyphs in every coordinate encoding, composites (offset,
 #           scale, 2x2, point matching, instructions), gvar (shared / private / all points,
 #           intermediate regions, phantoms), HVAR with an advance and an rsb map, MVAR, GPOS kern that
 #           GDEF's store moves (1.3.0), fpgm / prep / cvt
-#   phantom the gvar face with vhea and vmtx and no HVAR: its advances vary by the phantom points (1.3.0)
+#   phantom the gvar face with vhea and vmtx and no HVAR: its advances vary by the phantom points (1.3.0),
+#           at the place an avar 2.0's store and index map put the axis (1.3.1)
 #   woff    the gvar face in WOFF 1.0, its tables stored
 #   woffz   the same, zlib-compressed by sankoch
 #   woff2x  the gvar face in WOFF2 with glyf / loca AND hmtx transformed, in a stored Brotli stream
@@ -222,18 +224,36 @@ fn mt_draws(kind, buf, len): i64 {
     return h & 0x7FFFFFFFFFFF;
 }
 
-# Glyph 3 of the TrueType seed at its axis's maximum: the advances and the bearing it is drawn with, and a kern its
-# GDEF store moves from -40 to -30. ⛔ A seed that answered its default there would be mutated for nothing
-fn mt_drawn(len, w, h, r): i64 {
-    g_sec = "seeds";
-    sd_alloc_set(0);
+# Glyph 3 of the TrueType seed at its axis's maximum: the advances and the bearing it is drawn with, a kern its GDEF
+# store moves from -40 to `k`, the outline's right edge, and the axis's place there as its programs are told it. ⛔ A
+# seed that answered its default there would be mutated for nothing. ⭐ Each on a handle of its own: the first question
+# after the axes move is the one that puts them where avar's store says.
+fn mt_moved(len): i64 {
     var f = rekha_font_open(g_seed, len);
     check(rekha_var_set_axis(f, 0, rekha_var_axis_max(f, 0)), 1);
-    check(rekha_advance_width_resolved(f, 3), w);
-    check(rekha_advance_height_resolved(f, 3), h);
-    check(rekha_right_side_bearing(f, 3), r);
-    check(rekha_kern_pair_varied(f, 1, 2), 0 - 30);
-    check(rekha_kern_pair(f, 1, 2), 0 - 40);
+    return f;
+}
+fn mt_drawn(len, w, h, r, k, most, place): i64 {
+    g_sec = "seeds";
+    sd_alloc_set(0);
+    check(rekha_advance_width_resolved(mt_moved(len), 3), w);
+    check(rekha_advance_height_resolved(mt_moved(len), 3), h);
+    check(rekha_right_side_bearing(mt_moved(len), 3), r);
+    check(rekha_kern_pair_varied(mt_moved(len), 1, 2), k);
+    check(rekha_kern_pair(mt_moved(len), 1, 2), 0 - 40);
+    var o = rekha_load_glyph(mt_moved(len), 3);
+    var x = 0 - 32768;
+    var i = 0;
+    while (i < rekha_outline_n_points(o)) {
+        if (load64(rekha_outline_xs(o) + i * 8) > x) { x = load64(rekha_outline_xs(o) + i * 8); }
+        i = i + 1;
+    }
+    check(x, most);
+    var hc = rekha_hint_ctx(mt_moved(len), 16);
+    check(hc != 0, 1);
+    rekha_hint_reset(hc);
+    check(rekha_hint_op_getvariation(hc), 1);
+    check(rekha_hint_at(hc, 0), place);
     sd_alloc_set(&hb_hook);
     return hb_sentinel(g_which);
 }
@@ -483,17 +503,25 @@ fn main(): i64 {
     sd_alloc_set(&hb_hook);
     hb_sentinel(g_which);
     mt_loop("cff2", MT_SFNT, l2, most);
+    # with no other variation store beside its own: broken, it leaves no array of region scalars at all (1.3.1)
+    g_bare = 1;
+    l2 = seed_cff2(g_seed);
+    g_bare = 0;
+    g_sec = "seeds";
+    mt_draws(MT_SFNT, g_seed, l2);
+    mt_loop("cff2 bare", MT_SFNT, l2, most);
     var ltt = seed_tt(sf);
     var dtt = mt_draws(MT_SFNT, sf, ltt);
     memcpy(g_seed, sf, ltt);
-    mt_drawn(ltt, 570, 0, 0 - 133);                     # 530 + 40; no vmtx; 530 - 703, and its row of 40
+    mt_drawn(ltt, 570, 0, 0 - 133, 0 - 30, 533, 16384);     # 530 + 40; no vmtx; 530 - 703, and its row of 40
     mt_loop("gvar", MT_SFNT, ltt, most);
-    # the same face with no HVAR and with vertical metrics: its advances are the phantom points' (1.3.0)
+    # the same face with no HVAR and with vertical metrics: its advances are the phantom points' (1.3.0). Its avar is a
+    # 2.0 (1.3.1), whose store has the maximum at 0.75, where FreeType and HarfBuzz have these three as well
     g_phantom = 1;
     var lph = seed_tt(g_seed);
     g_phantom = 0;
     mt_draws(MT_SFNT, g_seed, lph);
-    mt_drawn(lph, 555, 1042, 22);                       # 530 + 25, 1030 + 12; the outline ends at 533
+    mt_drawn(lph, 549, 1039, 28, 0 - 32, 521, 12288);        # 530 + 18.75, 1030 + 9; -40 + 7.5, halves up
     mt_loop("phantom", MT_SFNT, lph, most);
     var lw = woff_build(sf, g_seed, 0);
     g_sec = "seeds";
@@ -532,7 +560,7 @@ fn main(): i64 {
     fmt_int_fd(1, g_n);
     hb_puts(1, " checks\n");
     if (g_fails == 0) {
-        hb_puts(1, "mutate_test: PASS (five SFNT fonts and five containers; sentinel differential)\n");
+        hb_puts(1, "mutate_test: PASS (six SFNT fonts and five containers; sentinel differential)\n");
     } else {
         hb_puts(2, "mutate_test: FAIL\n");
     }

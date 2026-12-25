@@ -361,20 +361,33 @@ fn tb_fvar(): i64 {
     return mt_end();
 }
 
+var g_phantom = 0;                     # 1: no HVAR, and vmtx with no VVAR: the advances are gvar's (1.3.0)
+
+# In the phantom seed a 2.0 (1.3.1): row 1 of its store, which the map names, takes 0.25 off at the axis's maximum and
+# adds 100 / 16384 at its minimum.
 fn tb_avar(): i64 {
-    mt_begin(MT_TAG_AVAR);
-    hw16(1); hw16(0); hw16(0); hw16(1);
+    var a0 = mt_begin(MT_TAG_AVAR);
+    hw16(1 + g_phantom); hw16(0); hw16(0); hw16(1);
     hw16(4);
     hw16(0xC000); hw16(0xC000);                          # -1 -> -1
     hw16(0); hw16(0);                                    #  0 ->  0
     hw16(0x2000); hw16(0x2CCD);                          #  0.5 -> 0.7
     hw16(0x4000); hw16(0x4000);                          #  1 ->  1
+    if (g_phantom != 0) {
+        var tail = g_sbn;
+        hw32(tail - a0 + 8); hw32(tail - a0 + 14);
+        hw8(0); hw8(0x13); hw16(1); hw16(1);              # one entry of two bytes, four inner bits: (0, 1)
+        tb_ivs_of(2, 0, 0 - 4096, 0, 100);
+    }
     return mt_end();
 }
 
 # An ItemVariationStore at the staging position: one subtable of `nitems` rows over two regions,
 # (0, +1, +1) and (-1, -1, 0); row i is (10 + 10 i) as a word, then -(5 + i) as a byte.
-fn tb_ivs(nitems): i64 {
+fn tb_ivs(nitems): i64 { return tb_ivs_of(nitems, 10, 10, 0 - 5, 0 - 1); }
+
+# The same with row i (w + i * dw) and (b + i * db)
+fn tb_ivs_of(nitems, w, dw, b, db): i64 {
     var s = g_sbn;
     var ivd = 12;
     var ivdlen = 10 + nitems * 3;
@@ -382,8 +395,8 @@ fn tb_ivs(nitems): i64 {
     hw16(nitems); hw16(1); hw16(2); hw16(0); hw16(1);
     var i = 0;
     while (i < nitems) {
-        w16(10 + i * 10);
-        w8(0 - 5 - i);
+        w16(w + i * dw);
+        w8(b + i * db);
         i = i + 1;
     }
     hw16(1); hw16(2);
@@ -604,6 +617,9 @@ fn seed_cff(dst): i64 {
 # ── seed 2: the CFF2 variable face ──────────────────────────
 var MT_CFF2_NG = 6;
 
+# 1: seed_cff2 without HVAR and MVAR, so its own variation store is the only one, and with no vsindex in its Private
+# DICT, whose lookup would refuse every glyph of a broken store before anything else reads it.
+var g_bare = 0;
 fn seed_cff2(dst): i64 {
     mt_reset();
     var ng = MT_CFF2_NG;
@@ -615,8 +631,10 @@ fn seed_cff2(dst): i64 {
     tb_os2();
     tb_fvar();
     tb_avar();
-    tb_hvar(ng, 0);
-    tb_mvar();
+    if (g_bare == 0) {
+        tb_hvar(ng, 0);
+        tb_mvar();
+    }
     var cs = ol_new();
     var gs = ol_new();
     var ls = ol_new();
@@ -660,7 +678,7 @@ fn seed_cff2(dst): i64 {
     hw32(0); hw16(0); hw32(3); hw16(1); hw32(5); hw16(0);
     hw32(ng);
     var priv = g_sbn - c0;
-    w8(139); w8(22);                                   # 0 vsindex
+    w8(139); w8(22 - g_bare * 12);                     # 0 vsindex, or 0 StdHW
     var psub = d_slot(); w8(19);                       # Subrs, 8 bytes on
     idx_write(ls, 1);
     var vs = g_sbn - c0;
@@ -789,8 +807,6 @@ var g_ins = 0;
 
 # ── seed 3: the TrueType variable face ──────────────────────────
 var MT_TT_NG = 6;
-var g_phantom = 0;                     # 1: no HVAR, and vmtx with no VVAR: the advances are gvar's (1.3.0)
-
 fn seed_tt(dst): i64 {
     mt_reset();
     var ng = MT_TT_NG;

@@ -382,7 +382,7 @@ fn rekha_num_h_metrics(font): i64
 
 Answers hhea.numberOfHMetrics, how many glyphs carry their own long metric. Returns 0 when the handle is 0 or hhea is absent / shorter than its 36-byte fixed part, which callers must treat as 'no metrics'. Does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:632 -->
+<!-- src/sfnt.cyr:633 -->
 
 ### `rekha_ascender(font)`
 
@@ -392,7 +392,7 @@ fn rekha_ascender(font): i64
 
 Answers hhea.ascender (i16 at hhea+4) in design units. Returns 0 for a 0 handle or an absent / short hhea (hhea_off is non-zero only when the table declares >= 36 B). Does not vary with axes (MVAR has no hhea ascender tag; the sTypo trio in OS/2 is what varies) and does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:659 -->
+<!-- src/sfnt.cyr:660 -->
 
 ### `rekha_descender(font)`
 
@@ -402,7 +402,7 @@ fn rekha_descender(font): i64
 
 Answers hhea.descender (i16 at hhea+6) in design units, SIGNED: ⚠ negative in every well-formed font, deliberately, so `asc - desc + gap` is the line height. Returns 0 for a 0 handle or an absent / short hhea; does not vary with axes and does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:662 -->
+<!-- src/sfnt.cyr:663 -->
 
 ### `rekha_caret_slope_rise(font)`
 
@@ -412,7 +412,7 @@ fn rekha_caret_slope_rise(font): i64
 
 Answers hhea.caretSlopeRise (i16 at hhea+18) plus the MVAR 'hcrs' delta at the current axis position, in design units. ⛔ Rise 1 with run 0 is upright: the pair is a vector, not an angle. Returns 0 for a 0 handle or an absent / short hhea; does not touch rekha_font_error. ⚠ This is hhea's caret, not post's italic angle; the two need not agree.
 
-<!-- src/sfnt.cyr:670 -->
+<!-- src/sfnt.cyr:671 -->
 
 ### `rekha_caret_slope_run(font)`
 
@@ -422,7 +422,7 @@ fn rekha_caret_slope_run(font): i64
 
 Answers hhea.caretSlopeRun (i16 at hhea+20) plus the MVAR 'hcrn' delta, in design units; `run` is the component that carries the lean (0 = upright). Returns 0 for a 0 handle or an absent / short hhea; does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:673 -->
+<!-- src/sfnt.cyr:674 -->
 
 ### `rekha_caret_offset(font)`
 
@@ -432,7 +432,7 @@ fn rekha_caret_offset(font): i64
 
 Answers hhea.caretOffset (i16 at hhea+22) plus the MVAR 'hcof' delta, in design units. Returns 0 for a 0 handle or an absent / short hhea; does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:676 -->
+<!-- src/sfnt.cyr:677 -->
 
 ### `rekha_line_gap(font)`
 
@@ -442,7 +442,7 @@ fn rekha_line_gap(font): i64
 
 Answers hhea.lineGap (i16 at hhea+8) in design units. Returns 0 for a 0 handle or an absent / short hhea; does not vary with axes and does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:679 -->
+<!-- src/sfnt.cyr:680 -->
 
 ### `rekha_advance_width(font, gid)`
 
@@ -452,7 +452,7 @@ fn rekha_advance_width(font, gid): i64
 
 Answers glyph `gid`'s advance width in DESIGN UNITS, plus the HVAR advance delta for the real gid at the current axis position; clears rekha_font_error on entry. Returns 0 with REKHA_ERR_OTHER "glyph id" for gid < 0, REKHA_ERR_NO_TABLE "hhea" when numberOfHMetrics is 0, REKHA_ERR_NO_TABLE "hmtx" when hmtx is absent, REKHA_ERR_TRUNCATED "hmtx" when the long metric lies past hmtx's DECLARED length; a 0 handle answers 0 with no code, and a legal zero-width advance answers 0 with REKHA_OK. ⛔ 0 is 'unknown', not 'zero-width': do not paint with it. ⛔ gid is clamped at numberOfHMetrics - 1 because the tail shares the last advance (the format, not a guess); a negative varied width is clamped to 0. Design units: scale by rekha_units_per_em or use rekha_glyph_advance_px / _fx.
 
-<!-- src/sfnt.cyr:695 -->
+<!-- src/sfnt.cyr:696 -->
 
 ### `rekha_left_side_bearing(font, gid)`
 
@@ -462,7 +462,7 @@ fn rekha_left_side_bearing(font, gid): i64
 
 Answers glyph `gid`'s left side bearing in DESIGN UNITS plus the HVAR lsb-map delta (0.8.2); clears rekha_font_error on entry and refuses like rekha_advance_width: REKHA_ERR_OTHER "glyph id" for gid < 0 or at or past maxp.numGlyphs (no bearing there, only hmtx's padding — since 1.1.2; the advance's last-metric clamp has no bearing counterpart), REKHA_ERR_NO_TABLE "hhea" / "hmtx", REKHA_ERR_TRUNCATED "hmtx" when the bearing lies past hmtx's declared length or gid > 65535 (no face holds it; a gid near 2^62 overflowed the offset through 1.1.1); a legal 0 answers REKHA_OK. ⛔ Tail rule is the format's: a gid at or past numberOfHMetrics reads `hmtx + numberOfHMetrics * 4 + (gid - numberOfHMetrics) * 2`. ⚠ Both glyf loaders place an outline by the bearing WITHOUT the lsb delta, as FreeType does (src/sfnt.cyr rekha_lsb_raw; the unhinted one since 1.2.2, which placed it by no bearing before), so on a variation instance with an lsb map this metric and the outline's leftmost point differ by the delta (pinned in docs/development/roadmap.md).
 
-<!-- src/sfnt.cyr:735 -->
+<!-- src/sfnt.cyr:736 -->
 
 ### `rekha_advance_width_resolved(font, gid)`
 
@@ -502,7 +502,7 @@ fn rekha_glyph_advance_px(font, gid, px_size): i64
 
 Answers glyph `gid`'s advance in whole PIXELS at `px_size`, rounded half-up: `(adv * px_size + upem / 2) / upem`. Returns 0 = unknown when upem <= 0 or the advance is <= 0; the advance path clears and may set rekha_font_error (via rekha_advance_width), but the upem <= 0 refusal returns before that and sets no code. Allocates 0 B. ⚠ Per-glyph rounded pixels drift when summed; accumulate rekha_glyph_advance_fx instead.
 
-<!-- src/sfnt.cyr:773 -->
+<!-- src/sfnt.cyr:774 -->
 
 ### `rekha_glyph_advance_fx(font, gid, px_size)`
 
@@ -512,7 +512,7 @@ fn rekha_glyph_advance_fx(font, gid, px_size): i64
 
 Answers glyph `gid`'s advance at `px_size` as 16.16 fixed-point pixels: `(adv * px_size * 65536 + upem / 2) / upem`. Returns 0 = unknown when upem <= 0 or the advance is <= 0 (same code behaviour as rekha_glyph_advance_px). An advance is a u16 plus an `HVAR` delta of at most 2^20, so the product fits i64 for any px_size below 2^26. Sum these into the pen and round once when placing a glyph; the run width is then exact to 1/65536 px per glyph. Allocates 0 B.
 
-<!-- src/sfnt.cyr:787 -->
+<!-- src/sfnt.cyr:788 -->
 
 ### `rekha_vhea_present(font)`
 

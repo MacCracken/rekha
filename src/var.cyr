@@ -7,11 +7,10 @@
 # could decode a CFF2 without any of this (at a SET default, a region peaking at 0 everywhere still
 # scores 1 — FreeType's answer too; src/cff.cyr's blend).
 #
-# ⛔ WHAT THIS DOES NOT DO. The region-scalar ARRAY built here is the CFF2 variation store's, and
-# the CFF2 charstring `blend` is its only consumer. `gvar` (0.4.12) shares the tent maths instead —
-# `rekha_var_axis_factor`, `rekha_var_live` — and derives its own scalar per tuple. `HVAR`, `MVAR`
-# and `VVAR` are METRICS deltas over the same machinery, read by src/hvar.cyr (0.6.0) and
-# src/vert.cyr (0.6.7), which compute their scalars on demand rather than from this array.
+# ⛔ WHAT THIS DOES NOT DO. `gvar` (0.4.12) shares only the tent maths — `rekha_var_axis_factor`,
+# `rekha_var_live` — and derives its own scalar per tuple. `HVAR`, `MVAR` and `VVAR` are METRICS deltas
+# over the same machinery, read by src/hvar.cyr (0.6.0) and src/vert.cyr (0.6.7), and GDEF's store
+# (1.3.0) kerning's: their scalars are kept here since 1.2.6, each store's beside CFF2's.
 #
 # fvar (OpenType): majorVersion u16 · minorVersion u16 · axesArrayOffset u16 · reserved u16 ·
 #   axisCount u16 · axisSize u16 · instanceCount u16 · instanceSize u16; then axisCount
@@ -20,15 +19,13 @@
 # avar: majorVersion u16 · minorVersion u16 · reserved u16 · axisSegmentMapCount u16; then one
 #   SegmentMap per axis: positionMapCount u16 · that many (fromCoordinate, toCoordinate) F2Dot14
 #   pairs, both in normalized space.
-# ⭐ avar 2.0 IS ACCEPTED FOR ITS SEGMENT MAPS (0.5.0). 2.0 keeps 1.0's axisSegmentMaps unchanged
-# and in the same place — its additions (axisIndexMapOffset, varStoreOffset) sit AFTER them — so a
-# 2.0 table parses here exactly as a 1.0 one does. Through 0.4.12 the version gate took 1 only and
-# dropped such a table WHOLE, discarding mapping rekha already knew how to apply.
-# ⛔ Its variation store is still NOT applied. The DeltaSetIndexMap reader exists (src/hvar.cyr
-# rekha_dsim); wiring it into avar is a roadmap item (docs/development/roadmap.md). So a 2.0 axis is
-# mapped by its segments and not refined by its store — which is what 2.0's own design makes the
-# safe subset, since a 2.0 font that does all its work in the store carries identity segment maps
-# and is unaffected either way.
+# ⭐ avar 2.0 (1.3.1) keeps all of that, and after the maps come axisIndexMapOffset u32 · varStoreOffset u32, both
+# from the table's start and either NULL: an ItemVariationStore holding a delta for each axis, and the
+# DeltaSetIndexMap naming each axis's row (without one, axis i is row i of subtable 0). The store is read at the
+# place the segment maps give, its delta is in F2Dot14 units, rounded once, and what comes of adding it is held to
+# [-1, 1]. So ONE axis moves OTHERS: that is how a font of 90 parametric axes is driven by its weight and width.
+# The text is ISO/IEC 14496-22's; docs/api/variations.md says what is read of it. Through 1.3.0 only the segment
+# maps were applied, and such a font drew another place than the one asked for.
 #
 # ⚠ FIXED POINT. Axis values and normalized coordinates are 16.16 here, because that is what fvar's
 # own Fixed fields are and what the charstring interpreter already works in. A region's coordinates
@@ -36,9 +33,10 @@
 
 var REKHA_TAG_FVAR = 0x66766172;   # 'fvar'
 var REKHA_TAG_AVAR = 0x61766172;   # 'avar'
-# Axes in one font. Real variable fonts carry a handful; the cap keeps the per-font arrays small and
-# every index multiplication trivially in range.
-var REKHA_VAR_MAXAXES   = 64;
+# Axes in one font. Most variable fonts carry a handful, but a parametric family has them by the dozen: both faces
+# of Amstelvar, 90 and 92. ⛔ Through 1.3.0 this was 64, and those two answered no axes at all. The arrays are as
+# long as the font has axes; the cap keeps what is walked for each axis short.
+var REKHA_VAR_MAXAXES   = 256;
 # Regions in one variation store: the format's own ceiling, "must be less than 32,768" (1.2.6). Through
 # 1.2.5 the readers stopped at 4,096 while the check at open took the format's, so a store between the two
 # was accepted and then varied nothing, silently.
@@ -130,6 +128,19 @@ fn rekha_var_normalize(lo, def, hi, v): i64 {
     return rekha_fx_div(v - def, hi - def);
 }
 
+# Where segment map `i` of the avar at `avar` starts, or for `i` = the number of maps what follows them. 0 when
+# the table ends before it.
+fn rekha_avar_map(buf, avar, end, i): i64 {
+    var p = avar + 8;
+    var a = 0;
+    while (a < i) {
+        if (p + 2 > end) { return 0; }
+        p = p + 2 + rekha_rd_u16(buf, p) * 4;
+        a = a + 1;
+    }
+    return p;
+}
+
 # Apply axis `i`'s avar SegmentMap to an already-normalized coordinate. Returns it unchanged when
 # there is no avar, no map for this axis, or fewer than two positions — a map needs a segment.
 # ⚠ The map is piecewise linear between consecutive (from, to) pairs, and the spec requires `from`
@@ -150,14 +161,8 @@ fn rekha_var_avar(font, i, coord): i64 {
     if (avar + 8 > end) { return coord; }
     var nmaps = rekha_rd_u16(buf, avar + 6);
     if (i >= nmaps) { return coord; }
-    var p = avar + 8;
-    var a = 0;
-    while (a < i) {
-        if (p + 2 > end) { return coord; }
-        p = p + 2 + rekha_rd_u16(buf, p) * 4;
-        a = a + 1;
-    }
-    if (p + 2 > end) { return coord; }
+    var p = rekha_avar_map(buf, avar, end, i);
+    if (p == 0 || p + 2 > end) { return coord; }
     var cnt = rekha_rd_u16(buf, p);
     if (cnt < 2) { return coord; }
     if (p + 2 + cnt * 4 > end) { return coord; }
@@ -186,12 +191,43 @@ fn rekha_var_avar(font, i, coord): i64 {
     return coord;
 }
 
+# avar 2.0's second stage: out[0] = its variation store, out[1] = the table's end, out[2] = the DeltaSetIndexMap, or
+# 0 when axis i is row i. 1, or 0 with all three 0 when there is none to apply: a 1.0 table, a NULL store, or a store
+# or map that HVAR would be refused for (rekha_ivs_ok, rekha_dsim_ok). ⚠ The segment maps stand either way, as in
+# FreeType, where HarfBuzz 15.0.0 drops the whole table. A map that is broken takes the store with it: FreeType then
+# reads row i for axis i, which is not what the font says.
+fn rekha_avar_store(font, out): i64 {
+    memset(out, 0, 24);
+    var avar = load64(font + 296);
+    if (avar == 0) { return 0; }
+    var buf = load64(font);
+    if (rekha_rd_u16(buf, avar) != 2) { return 0; }
+    var alen: i64[1];
+    if (rekha_find_table_len(font, REKHA_TAG_AVAR, &alen) != avar) { return 0; }
+    var end = avar + load64(&alen);
+    var p = rekha_avar_map(buf, avar, end, rekha_rd_u16(buf, avar + 6));
+    if (p == 0 || p + 8 > end) { return 0; }
+    var map = rekha_rd_u32(buf, p);
+    var ivs = rekha_rd_u32(buf, p + 4);
+    if (ivs == 0) { return 0; }
+    ivs = avar + ivs;
+    if (rekha_ivs_ok(font, ivs, end) == 0) { return 0; }
+    if (map != 0) {
+        map = avar + map;
+        if (rekha_dsim_ok(font, map, end, ivs) == 0) { return 0; }
+    }
+    store64(out, ivs);
+    store64(out + 8, end);
+    store64(out + 16, map);
+    return 1;
+}
+
 # ================================================================
 # Region scalars
 # ================================================================
 
-# The scalar for region `r` of the VariationRegionList at `rl`, under the font's current normalized
-# coordinates. 16.16; 0 means the region contributes nothing.
+# The scalar for region `r` of the VariationRegionList at `rl`, at the normalized coordinates `coords`, one for
+# each of the font's axes. 16.16; 0 means the region contributes nothing.
 #
 # ⭐ This is OpenType's own rule, axis by axis, and three of its five branches are "this axis does
 # not constrain the region" rather than "the region is off":
@@ -217,9 +253,8 @@ fn rekha_var_axis_factor(s, v, lo, pk, hi): i64 {
     return (s * (hi - v) + (hi - pk) / 2) / (hi - pk);
 }
 
-fn rekha_var_region_scalar(font, rl, naxes, r): i64 {
+fn rekha_var_region_scalar(font, coords, rl, naxes, r): i64 {
     var buf = load64(font);
-    var coords = load64(font + 312);
     var scalar = REKHA_VAR_ONE;
     var base = rl + 4 + r * naxes * 6;
     var a = 0;
@@ -253,11 +288,11 @@ fn rekha_ivs_head(buf, ivs, end, out): i64 {
     return rl;
 }
 
-# One scalar per region of the ItemVariationStore at `ivs`, at the current axis setting: arr[0] = how many, and
-# they follow. 0 of them when the store's head or region list does not validate: every row then refuses.
+# One scalar per region of the ItemVariationStore at `ivs`, at the coordinates `coords`: arr[0] = how many, and they
+# follow. 0 of them when the store's head or region list does not validate: every row then refuses.
 # VariationRegionList: axisCount u16 · regionCount u16 · then regionCount x axisCount triples of
 # (startCoord, peakCoord, endCoord), each F2Dot14.
-fn rekha_ivs_scalars(font, ivs, end, arr): i64 {
+fn rekha_ivs_scalars(font, coords, ivs, end, arr): i64 {
     store64(arr, 0);
     var h: i64[2];
     var rl = rekha_ivs_head(load64(font), ivs, end, &h);
@@ -267,101 +302,118 @@ fn rekha_ivs_scalars(font, ivs, end, arr): i64 {
     var nreg = load64(&h + 8);
     var r = 0;
     while (r < nreg) {
-        store64(arr + 8 + r * 8, rekha_var_region_scalar(font, rl, naxes, r));
+        store64(arr + 8 + r * 8, rekha_var_region_scalar(font, coords, rl, naxes, r));
         r = r + 1;
     }
     store64(arr, nreg);
     return nreg;
 }
 
-# Where the font's five variation stores lie: out[k] the store, out[k + REKHA_IVS_N] its table's end, both 0 when
-# there is none. k = REKHA_IVS_HVAR, _VVAR, _MVAR, _GDEF (1.3.0) and _CFF2.
+# Where the font's six variation stores lie: out[k] the store, out[k + REKHA_IVS_N] its table's end, both 0 when
+# there is none. k = REKHA_IVS_HVAR, _VVAR, _MVAR, _GDEF (1.3.0), _AVAR (1.3.1) and _CFF2.
 var REKHA_IVS_HVAR = 0;
 var REKHA_IVS_VVAR = 1;
 var REKHA_IVS_MVAR = 2;
 var REKHA_IVS_GDEF = 3;
-var REKHA_IVS_CFF2 = 4;                        # the last: its scalars are kept apart
-var REKHA_IVS_N    = 5;
+var REKHA_IVS_AVAR = 4;
+var REKHA_IVS_CFF2 = 5;                        # the last: its scalars are kept apart
+var REKHA_IVS_N    = 6;
+var REKHA_IVS_HEAD = 48;                       # what lies before CFF2's scalars: where the others' are, and its count
 
 fn rekha_var_stores(font, out): i64 {
     memset(out, 0, REKHA_IVS_N * 16);
+    var ends = out + REKHA_IVS_N * 8;
     var buf = load64(font);
     var t = load64(font + 416);
     if (t != 0) {
         store64(out, t + rekha_rd_u32(buf, t + 4));
-        store64(out + 40, load64(font + 424));
+        store64(ends, load64(font + 424));
     }
     t = load64(font + 656);
     if (t != 0) {
         store64(out + 8, t + rekha_rd_u32(buf, t + 4));
-        store64(out + 48, load64(font + 664));
+        store64(ends + 8, load64(font + 664));
     }
     t = load64(font + 432);
     if (t != 0) {
         if (rekha_rd_u16(buf, t + 8) > 0) {             # without a record it may have no store
             store64(out + 16, t + rekha_rd_u16(buf, t + 10));
-            store64(out + 56, load64(font + 440));
+            store64(ends + 16, load64(font + 440));
         }
     }
     store64(out + 24, load64(font + 848));              # both 0 without one (rekha_gdef_resolve, src/gpos.cyr)
-    store64(out + 64, load64(font + 856));
+    store64(ends + 24, load64(font + 856));
+    var c = load64(font + 312);
+    if (c != 0) {                                       # found with the coordinates (rekha_var_arm)
+        store64(out + 32, load64(c - 40));
+        store64(ends + 32, load64(c - 32));
+    }
     t = load64(font + 264);
     var end = load64(font + 224);                   # the CFF2 table's end, as cff2.cyr has it
     if (t != 0 && t + 2 <= end) {
         var ivend = rekha_cff2_store_end(buf, t, end);
         if (ivend <= end) {
-            store64(out + 32, t + 2);
-            store64(out + 72, ivend);
+            store64(out + 40, t + 2);
+            store64(ends + 40, ivend);
         }
     }
     return 0;
 }
 
-# The axes have moved: forget the region scalars of all five stores. rekha_metric_scalars works out those of HVAR,
-# VVAR, MVAR and GDEF when next asked, and rekha_cff2_scalars those CFF2's blends read (+320, and +328 how many, -1
-# for forgotten). (1.2.6: with 64 axes set one by one, a 12 MB CFF2 font worked its regions out 64 times, in 4.5 s.) 0
-# only when the block, allocated on the first call, was refused.
-# The block: HVAR's scalars, VVAR's, MVAR's, GDEF's (each its count first, -1 for forgotten), where those four start,
-# then CFF2's.
-fn rekha_var_build_scalars(font): i64 {
-    store64(font + 328, 0);
-    var at: i64[10];
+# The block the region scalars of all six stores are kept in, allocated once: those of HVAR, VVAR, MVAR, GDEF and
+# avar (each its count first, -1 for forgotten), where those five start, then CFF2's, which +320 points at. 1, also
+# when there is no store at all, or 0 when it was refused.
+fn rekha_var_scalars_arm(font): i64 {
+    if (load64(font + 320) != 0) { return 1; }
+    var at: i64[12];
     rekha_var_stores(font, &at);
+    var h: i64[2];
+    var n: i64[6];
+    var any = 0;
+    var tbl = 0;                                        # how long the scalars of the stores before CFF2's are
+    var k = 0;
+    while (k < REKHA_IVS_N) {
+        store64(&n + k * 8, 0);
+        if (rekha_ivs_head(load64(font), load64(&at + k * 8), load64(&at + REKHA_IVS_N * 8 + k * 8), &h) != 0) {
+            store64(&n + k * 8, load64(&h + 8));
+            any = 1;
+            if (k == REKHA_IVS_CFF2 && load64(&h + 8) < REKHA_VAR_SCALARS) { store64(&n + k * 8, REKHA_VAR_SCALARS); }
+        }
+        if (k < REKHA_IVS_CFF2) { tbl = tbl + 8 + load64(&n + k * 8) * 8; }
+        k = k + 1;
+    }
+    if (any == 0) { return 1; }
+    var p = sd_alloc(tbl + REKHA_IVS_HEAD + load64(&n + REKHA_IVS_CFF2 * 8) * 8);
+    if (p == 0) { return 0; }
+    var arr = p + tbl + REKHA_IVS_HEAD;
+    k = 0;
+    while (k < REKHA_IVS_CFF2) {
+        store64(arr - REKHA_IVS_HEAD + k * 8, p);
+        p = p + 8 + load64(&n + k * 8) * 8;
+        k = k + 1;
+    }
+    store64(font + 320, arr);
+    return 1;
+}
+
+# The axes have moved: forget the region scalars of every store, and where avar's puts the axes. Each is worked out
+# when next asked for: rekha_metric_scalars, rekha_cff2_scalars (+320, and +328 how many, -1 for forgotten) and
+# rekha_var_live. (1.2.6: with 64 axes set one by one, a 12 MB CFF2 font worked its regions out 64 times, in 4.5 s.)
+fn rekha_var_moved(font): i64 {
     var arr = load64(font + 320);
-    if (arr == 0) {
-        var h: i64[2];
-        var n: i64[5];
-        var any = 0;
-        var tbl = 0;                                    # how long the scalars of the stores before CFF2's are
+    store64(font + 328, 0);
+    if (arr != 0) {                                     # no block, no store that can be used: nothing to work out
         var k = 0;
-        while (k < REKHA_IVS_N) {
-            store64(&n + k * 8, 0);
-            if (rekha_ivs_head(load64(font), load64(&at + k * 8), load64(&at + 40 + k * 8), &h) != 0) {
-                store64(&n + k * 8, load64(&h + 8));
-                any = 1;
-                if (k == REKHA_IVS_CFF2 && load64(&h + 8) < REKHA_VAR_SCALARS) { store64(&n + 32, REKHA_VAR_SCALARS); }
-            }
-            if (k < REKHA_IVS_CFF2) { tbl = tbl + 8 + load64(&n + k * 8) * 8; }
-            k = k + 1;
-        }
-        if (any == 0) { return 1; }
-        var p = sd_alloc(tbl + REKHA_IVS_CFF2 * 8 + 8 + load64(&n + 32) * 8);
-        if (p == 0) { return 0; }
-        arr = p + tbl + REKHA_IVS_CFF2 * 8 + 8;
-        k = 0;
         while (k < REKHA_IVS_CFF2) {
-            store64(arr - 40 + k * 8, p);
-            p = p + 8 + load64(&n + k * 8) * 8;
+            store64(load64(arr - REKHA_IVS_HEAD + k * 8), 0 - 1);
             k = k + 1;
         }
-        store64(font + 320, arr);
+        var at: i64[12];
+        rekha_var_stores(font, &at);
+        if (load64(&at + REKHA_IVS_CFF2 * 8) != 0) { store64(font + 328, 0 - 1); }
     }
-    var i = 0;
-    while (i < REKHA_IVS_CFF2) {
-        store64(load64(arr - 40 + i * 8), 0 - 1);
-        i = i + 1;
-    }
-    if (load64(&at + 32) != 0) { store64(font + 328, 0 - 1); }
+    store64(load64(font + 312) - 8, 0 - 1);
+    rekha_hint_axes_changed(font);
     return 1;
 }
 
@@ -369,23 +421,28 @@ fn rekha_var_build_scalars(font): i64 {
 # does not validate. Worked out by the first glyph after the axes move. Allocates nothing.
 fn rekha_cff2_scalars(font): i64 {
     if (load64(font + 328) < 0) {
-        var at: i64[10];
+        rekha_var_live(font);                           # the coordinates are where avar's store puts them
+        var at: i64[12];
         rekha_var_stores(font, &at);
-        store64(font + 328, rekha_ivs_scalars(font, load64(&at + 32), load64(&at + 72), load64(font + 320) - 8));
+        store64(font + 328, rekha_ivs_scalars(font, load64(font + 312), load64(&at + 40), load64(&at + 88),
+            load64(font + 320) - 8));
     }
     return load64(font + 328);
 }
 
-# The scalars of the store REKHA_IVS_HVAR, _VVAR, _MVAR or _GDEF, for rekha_ivs_delta: worked out by the first query
-# after the axes move, and kept until they move again. The font has that table and an axis off its default.
+# The scalars of the store REKHA_IVS_HVAR, _VVAR, _MVAR, _GDEF or _AVAR, for rekha_ivs_delta: worked out by the first
+# query after the axes move, and kept until they move again. The font has that table and an axis has been set.
+# ⚠ avar's are at the place its segment maps give; every other store's are at the place avar's then leads to.
 # ⛔ Through 1.2.5 EVERY query worked out its row's, over every axis, and a hinted load asks for each component's
 # advance and height: 119 KB of font spent 2.4 s in one rekha_hint_glyph. Allocates nothing.
 fn rekha_metric_scalars(font, k): i64 {
-    var arr = load64(load64(font + 320) - 40 + k * 8);
+    var arr = load64(load64(font + 320) - REKHA_IVS_HEAD + k * 8);
     if (load64(arr) < 0) {
-        var at: i64[10];
+        var at: i64[12];
         rekha_var_stores(font, &at);
-        rekha_ivs_scalars(font, load64(&at + k * 8), load64(&at + 40 + k * 8), arr);
+        var c = load64(font + 312);
+        if (k == REKHA_IVS_AVAR) { c = load64(c - 16); }
+        rekha_ivs_scalars(font, c, load64(&at + k * 8), load64(&at + REKHA_IVS_N * 8 + k * 8), arr);
     }
     return arr;
 }
@@ -462,35 +519,24 @@ public fn rekha_var_set_instance(font, i): i64 {
     var r = rekha_var_inst_rec(font, i);
     if (r == 0) { return 0; }
     var n = load64(font + 280);
-    var a = 0;
     if (rekha_var_arm(font) == 0) { return 0; }
-    var c = load64(font + 312);
-    var was: i64[64];                               # REKHA_VAR_MAXAXES
+    var a = 0;
     while (a < n) {
-        store64(&was + a * 8, load64(c + a * 8));
         rekha_var_place(font, a, rekha_var_instance_coord(font, i, a));
         a = a + 1;
     }
-    # once for the whole location (1.2.6): through 1.2.5 every axis rebuilt every region's scalar, and
-    # only the last rebuild was ever read
-    if (rekha_var_build_scalars(font) == 0) {
-        while (a > 0) {
-            a = a - 1;
-            store64(c + a * 8, load64(&was + a * 8));
-        }
-        return 0;
-    }
-    rekha_hint_axes_changed(font);
-    return 1;
+    return rekha_var_moved(font);
 }
 
 # @public — the normalized coordinate axis `i` currently sits at, in 16.16 (-1.0 .. 1.0). 0 (the
-# default location) until rekha_var_set_axis or rekha_var_set_instance moves it.
+# default location) until rekha_var_set_axis or rekha_var_set_instance moves it. ⚠ Under an avar 2.0 with a
+# variation store, setting another axis may move this one (1.3.1).
 public fn rekha_var_coord(font, i): i64 {
     if (font == 0) { return 0; }
     if (i < 0 || i >= load64(font + 280)) { return 0; }
     var c = load64(font + 312);
     if (c == 0) { return 0; }
+    rekha_var_live(font);
     return load64(c + i * 8);
 }
 
@@ -511,33 +557,33 @@ public fn rekha_var_set_axis(font, i, value): i64 {
     var n = load64(font + 280);
     if (n < 1) { return 0; }
     if (i < 0 || i >= n) { return 0; }
+    # ⛔ Everything is allocated before anything moves, so a refusal is the documented allocation failure: 0, and the
+    # coordinate where it was. Through 1.1.1 the call answered 1 and a CFF2 face drew its default instance while
+    # rekha_var_coord, HVAR and MVAR reported the new one (1.1.2 audit).
     if (rekha_var_arm(font) == 0) { return 0; }
-    var c = load64(font + 312);
-    var was = load64(c + i * 8);
     rekha_var_place(font, i, value);
-    # ⛔ A refused scalar array is the documented allocation failure: 0, and the coordinate not
-    # moved. Through 1.1.1 the call answered 1 and a CFF2 face drew its default instance while
-    # rekha_var_coord, HVAR and MVAR reported the new one (1.1.2 audit). The array is allocated on a
-    # face's first call, so a refusal here means no earlier call ever varied it.
-    if (rekha_var_build_scalars(font) == 0) {
-        store64(c + i * 8, was);
-        return 0;
-    }
-    rekha_hint_axes_changed(font);
-    return 1;
+    return rekha_var_moved(font);
 }
 
-# What a face needs before an axis can move, allocated once: the coordinates, at their defaults, and gvar's
-# scratch. 1, or 0 when either was refused.
+# What a face needs before an axis can move, allocated once: the coordinates, at their defaults, gvar's scratch and
+# the block of region scalars. 1, or 0 when one was refused.
+# ⭐ +312 points at one 16.16 coordinate per axis, and before them lie: at -40, -32 and -24 avar 2.0's store, its
+# table's end and its map (rekha_avar_store); at -16 where the coordinates the segment maps gave are, which without a
+# store are the same ones; and at -8 whether any axis is off its default, -1 for not worked out (rekha_var_live).
 fn rekha_var_arm(font): i64 {
     if (load64(font + 312) == 0) {
-        var c = sd_alloc(REKHA_VAR_MAXAXES * 8);
+        var n = load64(font + 280) * 8;
+        var av: i64[3];
+        var apart = 0;
+        if (rekha_avar_store(font, &av) != 0) { apart = n; }
+        var c = sd_alloc(40 + n + apart);
         if (c == 0) { return 0; }
-        var z = 0;
-        while (z < REKHA_VAR_MAXAXES) {
-            store64(c + z * 8, 0);
-            z = z + 1;
-        }
+        memset(c, 0, 40 + n + apart);
+        c = c + 40;
+        store64(c - 40, load64(&av));
+        store64(c - 32, load64(&av + 8));
+        store64(c - 24, load64(&av + 16));
+        store64(c - 16, c + apart);
         store64(font + 312, c);
     }
     # ⛔ THE gvar SCRATCH IS ALLOCATED HERE, WITH THE AXES, not on the first varied glyph load. It is
@@ -548,36 +594,74 @@ fn rekha_var_arm(font): i64 {
     if (load64(font + 336) != 0) {
         if (rekha_gvar_scratch(font) == 0) { return 0; }
     }
-    return 1;
+    return rekha_var_scalars_arm(font);
 }
 
-# Axis `i`'s coordinate for the user value `value`, stored.
+# Axis `i`'s coordinate for the user value `value`, stored: the place its segment map gives, which avar 2.0's store may
+# yet move (rekha_var_live).
 fn rekha_var_place(font, i, value): i64 {
     var nc = rekha_var_normalize(rekha_var_axis_min(font, i), rekha_var_axis_default(font, i),
       rekha_var_axis_max(font, i), value);
     # an avar `toCoordinate` is an F2Dot14 and may say more than 1.0; the coordinate is documented in
-    # [-65536, 65536], and past it every tent reads as if the axis were off its range (1.1.2 audit)
+    # [-65536, 65536], and past it every tent reads as if the axis were off its range (1.1.2 audit). ⚠ Before a store
+    # it stays as it is: what the delta comes to is held there (rekha_var_settle), as in FreeType, HarfBuzz and
+    # fontTools.
+    var c = load64(font + 312);
     var mc = rekha_var_avar(font, i, nc);
-    if (mc > REKHA_VAR_ONE) { mc = REKHA_VAR_ONE; }
-    if (mc < 0 - REKHA_VAR_ONE) { mc = 0 - REKHA_VAR_ONE; }
-    store64(load64(font + 312) + i * 8, mc);
+    if (load64(c - 40) == 0) {
+        if (mc > REKHA_VAR_ONE) { mc = REKHA_VAR_ONE; }
+        if (mc < 0 - REKHA_VAR_ONE) { mc = 0 - REKHA_VAR_ONE; }
+    }
+    store64(load64(c - 16) + i * 8, mc);
     return 0;
 }
 
 # 1 when any axis is off its default — i.e. when something might actually vary. Every apply path
-# checks this first, so a font nobody has instanced pays one load.
+# checks this first, so a font nobody has instanced pays one load. ⭐ And whoever asks first after the axes moved puts
+# them where avar 2.0's store says (1.3.1), once for however many were set: nothing reads a coordinate before asking.
 fn rekha_var_live(font): i64 {
     if (font == 0) { return 0; }
-    var n = load64(font + 280);
-    if (n < 1) { return 0; }
     var c = load64(font + 312);
     if (c == 0) { return 0; }
+    var live = load64(c - 8);
+    if (live < 0) { live = rekha_var_settle(font, c); }
+    return live;
+}
+
+# The coordinates `c`, after a move: each axis's from the segment maps, moved by its row of avar 2.0's store when
+# there is one. Answers and keeps whether any is off its default. Allocates nothing.
+fn rekha_var_settle(font, c): i64 {
+    var n = load64(font + 280);
+    var ivs = load64(c - 40);
     var i = 0;
-    while (i < n) {
-        if (load64(c + i * 8) != 0) { return 1; }
+    if (ivs != 0) {
+        var end = load64(c - 32);
+        var map = load64(c - 24);
+        var from = load64(c - 16);
+        var scal = rekha_metric_scalars(font, REKHA_IVS_AVAR);
+        var at: i64[2];
+        var d: i64[1];
+        while (i < n) {
+            store64(&at, 0);
+            store64(&at + 8, i);
+            if (map != 0) { rekha_dsim(font, map, end, i, &at); }        # a sound one: rekha_avar_store
+            # a row that is not there moves nothing: 0 in d
+            rekha_ivs_delta(load64(font), ivs, end, load64(&at), load64(&at + 8), scal, &d);
+            var v = load64(from + i * 8) + load64(&d) * 4;               # F2Dot14 -> 16.16
+            if (v > REKHA_VAR_ONE) { v = REKHA_VAR_ONE; }
+            if (v < 0 - REKHA_VAR_ONE) { v = 0 - REKHA_VAR_ONE; }
+            store64(c + i * 8, v);
+            i = i + 1;
+        }
+    }
+    var live = 0;
+    i = 0;
+    while (i < n && live == 0) {
+        if (load64(c + i * 8) != 0) { live = 1; }
         i = i + 1;
     }
-    return 0;
+    store64(c - 8, live);
+    return live;
 }
 
 # @public — put every axis back at its default, which is the instance rekha decodes without this
@@ -587,11 +671,10 @@ public fn rekha_var_reset(font): i64 {
     if (load64(font + 280) < 1) { return 0; }
     var c = load64(font + 312);
     if (c != 0) {
-        var z = 0;
-        while (z < REKHA_VAR_MAXAXES) {
-            store64(c + z * 8, 0);
-            z = z + 1;
-        }
+        var n = load64(font + 280) * 8;
+        memset(c, 0, n);
+        memset(load64(c - 16), 0, n);
+        store64(c - 8, 0);
     }
     store64(font + 328, 0);
     rekha_hint_axes_changed(font);
@@ -655,7 +738,11 @@ fn rekha_var_resolve(f): i64 {
             # ⛔ ONE SEGMENT MAP PER fvar AXIS, or none: the spec's "must be the same number", and
             # FreeType drops the table otherwise (ttgxvar.c:388-394, reading reserved + axisCount as
             # one long). Through 1.1.1 a short avar mapped the axes it had (1.1.2 audit).
-            if ((av == 1 || av == 2) && rekha_rd_u32(buf, avar + 4) == n) { store64(f + 296, avar); }
+            # ⭐ 2.0 may have none (1.3.1): "if this is not 0, it must be the same", for a font that does it all in
+            # the store. HarfBuzz and fontTools read one; FreeType 2.14.3 drops it.
+            var maps = rekha_rd_u32(buf, avar + 4);
+            if ((av == 1 || av == 2) && maps == n) { store64(f + 296, avar); }
+            if (av == 2 && maps == 0) { store64(f + 296, avar); }
         }
     }
     return 1;

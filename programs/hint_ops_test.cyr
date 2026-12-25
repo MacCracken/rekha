@@ -574,7 +574,9 @@ fn ops_scans(len): i64 {
     var na = load64(f + 280);
     var co = load64(f + 312);
     store64(f + 280, 40);
-    store64(f + 312, PB);
+    var lent = alloc(40 + 40 * 8);
+    memset(lent, 0, 40 + 40 * 8);
+    store64(f + 312, lent + 40);
     store64(g_ctx + HC_BUDGET, 100);
     check(rekha_hint_op_getvariation(g_ctx), 1);
     check(rekha_hint_depth(g_ctx), 40);

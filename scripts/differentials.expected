@@ -36,14 +36,22 @@ kern-format2:   past the end                  2823 pairs,     0 of them HarfBuzz
 kern-format2:   the subtable is short       154607 pairs,     0 of them HarfBuzz's
 kern-format2: kern_f2_diff: PASS
 resolved: FreeType 2.14.3, HarfBuzz 15.0.0
-resolved: metrics: 400 fonts at 1600 places, 22852 glyphs, 5768 of them with another's metrics, 13195 advances out of gvar: 0 mismatched
-resolved: metrics: 16180 advance heights; 22852 right side bearings, 4793 by HVAR's map, 9377 by the outline
-resolved: metrics: a unit off, 651 advances whose ends FreeType rounds apart, 0 next to a half in HarfBuzz and 1 bearings; 182 below 0, 111 faults of HarfBuzz
-resolved: kerning: 300 fonts at 1200 places, 634800 pairs, 222859 kerned, 41950 moved by the axes: 0 mismatched
-resolved: kerning: next to a half, 9 pairs the other way in HarfBuzz and 9 in fontTools
-resolved: broken: 1500 fonts, 144000 pairs, 5113 moved by the axes: 0 mismatched
-resolved: broken: otherwise in HarfBuzz, 2 pairs for an axis at 0 under a region out of order, 49 for rows past the table, 215 for a store over other axes or regions, 167 for a newer minor, 37 for a delta past 2^20
+resolved: metrics: 400 fonts at 1600 places, 22740 glyphs, 5884 of them with another's metrics, 12619 advances out of gvar: 0 mismatched
+resolved: metrics: 15928 advance heights; 22740 right side bearings, 4851 by HVAR's map, 9705 by the outline
+resolved: metrics: a unit off, 587 advances whose ends FreeType rounds apart and 6 bearings; 197 below 0
+resolved: metrics: 6 advances at HarfBuzz's coordinates, 10 at the default there, 72 faults of HarfBuzz; 20 places where FreeType's axes wrap
+resolved: kerning: 300 fonts at 1200 places, 634800 pairs, 220396 kerned, 44002 moved by the axes: 0 mismatched
+resolved: kerning: 614 pairs at HarfBuzz's coordinates; next to a half, 0 the other way in fontTools
+resolved: broken: 1500 fonts, 144000 pairs, 9351 moved by the axes: 0 mismatched
+resolved: broken: otherwise in HarfBuzz, 97 pairs for an axis at 0 under a region out of order, 65 for rows past the table, 379 for a store over other axes or regions, 156 for a newer minor, 3 for a delta past 2^20
 resolved: resolved_diff: PASS
+avar2: FreeType 2.14.3, HarfBuzz 15.0.0
+avar2: sound: 800 fonts, 29022 coordinates, 7298 of them moved by the store: 0 mismatched
+avar2: sound: 227 wrapped in FreeType; 141 fonts with no segment map, which it does not read
+avar2: sound: in 14 bits, 1024 otherwise in HarfBuzz, 61 of them for a region it has off at 0, the others up to 167; in fontTools 35 ties, and 1354 past their map's end stay
+avar2: broken: 3000 fonts, 15040 coordinates, 901 of them moved by the store: 0 mismatched
+avar2: broken: 768 stores read; 780 coordinates otherwise in FreeType, which refuses 70 places, and 2085 in HarfBuzz
+avar2: avar2_diff: PASS
 hint-unit-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 39 fonts, 167 programs (33 composite rows), 9208 lines, 699812 bytes (cap 900000), lint --strict and fmt clean
 hint-unit-vectors: programs/hint_unit_vectors.cyr is what the reference answers
 hint-glyph-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 31 glyphs, 233 rows, 5372 points, 4545 lines, lint --strict and fmt clean
@@ -60,10 +68,10 @@ hint-face: ppem 18: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite:
 hint-face: ppem 24: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
 hint-face: ppem 32: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
 hint-face: ppem 48: 2620 glyphs — 2620 agree, 0 differ (0 simple, 0 composite: 0 count, 0 advance, 0 points, 0 tags), 0 refused, 0 FreeType-pedantic-fails, 0 FreeType-load-fails
-corpus-fonts: corpus: 32 fonts verified
+corpus-fonts: corpus: 34 fonts verified
 corpus-outlines: FreeType 2.14.3
-corpus-outlines: 23 faces and 22 varied places, 50807 characters, 88425 glyphs, 4952682 points: 0 mismatches
-corpus-outlines:   known differences applied: 14213 glyphs without a closing point, 290 scaled components at 1/64 unit, 9853 fractional charstrings against fontTools, 1 varied composites a unit off
+corpus-outlines: 25 faces and 34 varied places, 52463 characters, 103139 glyphs, 5420121 points: 0 mismatches
+corpus-outlines:   known differences applied: 14213 glyphs without a closing point, 290 scaled components at 1/64 unit, 9853 fractional charstrings against fontTools, 1 varied composites a unit off, 457 advances below 0, 0 places where FreeType's axes wrap
 corpus-hinting: # 12 hinted TrueType faces under build/corpus at ppems 9,12,13,20 (strict)
 corpus-hinting: 12 faces, 110304 loads: 109420 agree, 0 differ, 0 refused, 884 refused where FreeType's pedantic mode also fails, 0 FreeType does not load; 0 faces not compared
 corpus-hinting: known difference: 3 of those that agree take FreeType's advance from `hdmx`, which rekha does not read
@@ -76,9 +84,9 @@ corpus-kern: absent-pair probes: 1500 correctly 0, 0 wrong
 corpus-kern-f2: HarfBuzz 15.0.0
 corpus-kern-f2: files  1 with a format 2 subtable, 38025 pairs, 349 of them kerned: 0 differ
 corpus-kern-f2: kern_f2_diff: PASS
-corpus-gpos: 17 fonts, 137700 pairs: 137700 identical, 0 mismatched
-corpus-gpos: 25030 of those pairs carry a non-zero kern; the rest prove the misses
-corpus-gpos: subtables seen: 28 PairPos format 1, 76 format 2, 39 behind an extension lookup
+corpus-gpos: 18 fonts, 145800 pairs: 145800 identical, 0 mismatched
+corpus-gpos: 25319 of those pairs carry a non-zero kern; the rest prove the misses
+corpus-gpos: subtables seen: 33 PairPos format 1, 78 format 2, 43 behind an extension lookup
 corpus-uvs: FreeType 2.14.3
 corpus-uvs: installed     1 fonts,   14787 listed sequences,    55632 questions: 0 mismatches
 corpus-uvs: synthetic fonts share 315 lists between selectors
@@ -86,7 +94,12 @@ corpus-uvs: synthetic    60 fonts,  165922 listed sequences,   565942 questions:
 corpus-uvs: broken     3000 tables,  1466800 questions: 2584 refused by both, 416 kept by both: 0 mismatches
 corpus-uvs: uvs_diff: PASS
 corpus-resolved: FreeType 2.14.3, HarfBuzz 15.0.0
-corpus-resolved: 23 fonts at 62 places, 101062 glyphs, 23505 of them with another's metrics, 12637 advances out of gvar: 0 mismatched
-corpus-resolved: a unit off, 0 advances whose ends FreeType rounds apart and 7 next to a half in HarfBuzz; 4739 bearings; 0 faults of HarfBuzz; 0 outlines past 4096 points
-corpus-resolved: kerning: 57600 pairs, 8445 kerned, 7120 moved by the axes, 0 the other way next to a half in fontTools
+corpus-resolved: 25 fonts at 88 places, 128388 glyphs, 23505 of them with another's metrics, 25249 advances out of gvar: 0 mismatched
+corpus-resolved: a unit off, 2 advances whose ends FreeType rounds apart and 93 at HarfBuzz's coordinates; 4739 bearings; 0 faults of HarfBuzz; 0 outlines past 4096 points
+corpus-resolved: FreeType wraps 457 advances below 0, 2 moved by 32768 or more, and the axes at 0 places
+corpus-resolved: kerning: 79200 pairs, 12284 kerned, 10418 moved by the axes, 0 the other way next to a half in fontTools
 corpus-resolved: resolved_diff: PASS
+corpus-avar2: FreeType 2.14.3, HarfBuzz 15.0.0
+corpus-avar2: 6 fonts with an avar, 2 of them with a store, at 119 places: 2955 coordinates, 1382 of them moved by the store: 0 mismatched
+corpus-avar2: 0 wrapped in FreeType; in 14 bits, 253 otherwise in HarfBuzz, 2 the furthest; in fontTools 60 ties, and 0 past their map's end stay
+corpus-avar2: avar2_diff: PASS

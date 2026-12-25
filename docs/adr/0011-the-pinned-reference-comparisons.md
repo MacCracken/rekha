@@ -22,7 +22,7 @@ against is pinned by sha256 in this repository:
 - **fontTools and brotli**, and since 1.2.5 **HarfBuzz** through `uharfbuzz`, for `kern` format 2, which
   neither FreeType nor fontTools reads: `scripts/requirements-differentials.txt`, installed with
   `--require-hashes`.
-- **27 fonts, 11 MB** (28 since 1.2.5; 32 since 1.2.6, four of them variable), `scripts/corpus.txt`: digest, licence, and a URL that names a commit or a
+- **27 fonts, 11 MB** (28 since 1.2.5; 32 since 1.2.6, four of them variable; 34 and 15 MB since 1.3.1, two with an `avar` 2.0), `scripts/corpus.txt`: digest, licence, and a URL that names a commit or a
   published version. They are downloaded, not committed.
 
 A check passes when it exits 0 **and** prints the exact totals `scripts/differentials.expected` gives

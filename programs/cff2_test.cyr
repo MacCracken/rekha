@@ -171,6 +171,7 @@ var o_avarcnt = 1;      # avar.axisCount (fvar has one axis)
 var o_inst = 0;         # 1 = fvar has a named instance, at wght 900
 var o_avardup = 0;      # 1 = double the map's leading (-1, -1) and drop 0.3; 2 = 0.3 again, to 0.5, for the 0
 var o_avarbig = 0;      # 1 = the map's 0.3 goes to 1.5, past the coordinate's documented range
+var o_avst = 0;         # 1 = a store behind that avar (with o_avar2), which takes 0.5 off at the axis's maximum
 var o_badaxis = 0;      # 1 = fvar min 500 above its default 400
 var o_ivd0bad = 0;      # 1 = itemVariationDataCount 0: subtable 0 does not resolve (1.1.2 audit)
 var o_ivd0null = 0;     # 1 = subtable 0's itemVariationDataOffset is NULL
@@ -199,6 +200,7 @@ fn opts_reset(): i64 {
     o_avarshort = 0;
     o_avarcnt = 1;
     o_avarbig = 0;
+    o_avst = 0;
     o_avardup = 0;
     o_inst = 0;
     o_badaxis = 0;
@@ -217,6 +219,7 @@ fn opts_reset(): i64 {
 
 var g_cff = 0;
 var g_cfflen = 0;
+var g_ivs = 0;          # its variation store, after the two bytes of its length
 var g_flen = 0;
 
 # Build an OTTO font whose only outline table is CFF2, over the charstrings in g_tab.
@@ -243,7 +246,7 @@ fn build(): i64 {
     if (o_fvar != 0) { fvlen = 36 + o_inst * 8; }
     var avar_at = fvar_at + fvlen;
     var avlen = 0;
-    if (o_avar != 0) { avlen = 26; }
+    if (o_avar != 0) { avlen = 26 + o_avst * 40; }
     var cff = avar_at + ((avlen + 3) & (0 - 4));
     var de = 12;
     put_u32(FB, de, REKHA_TAG_HEAD); put_u32(FB, de + 8, head_at); put_u32(FB, de + 12, 54);
@@ -295,6 +298,15 @@ fn build(): i64 {
             put_u16(FB, avar_at + 24, 8192);                                   # ...and 1 -> 0.5
         }
         if (o_avardup == 2) { put_u16(FB, avar_at + 14, 4915); put_u16(FB, avar_at + 16, 8192); }
+        if (o_avst != 0) {                              # no index map; one region (0, 1, 1), one row, -8192
+            put_u32(FB, avar_at + 30, 34);
+            put_u16(FB, avar_at + 34, 1);  put_u32(FB, avar_at + 36, 22);
+            put_u16(FB, avar_at + 40, 1);  put_u32(FB, avar_at + 42, 12);
+            put_u16(FB, avar_at + 46, 1);  put_u16(FB, avar_at + 48, 1);  put_u16(FB, avar_at + 50, 1);
+            put_u16(FB, avar_at + 54, 57344);
+            put_u16(FB, avar_at + 56, 1);  put_u16(FB, avar_at + 58, 1);
+            put_u16(FB, avar_at + 62, 16384); put_u16(FB, avar_at + 64, 16384);
+        }
     }
     put_u16(FB, head_at + 18, 1000);
     put_u16(FB, maxp_at + 4, ng + o_maxp);
@@ -390,6 +402,7 @@ fn build(): i64 {
     # the ItemVariationStore: two subtables over two regions, 2 and 1 regions wide — or,
     # when o_wide is set, ONE subtable over that many regions (group W).
     var vstore_at = p;
+    g_ivs = p + 2;
     if (o_vstore != 0 && o_wide > 0) {
         # ⭐ EVERY REGION IS THE SAME TENT: start 0, peak +1, end +1. So at the default
         # location every scalar is 0 (defaults survive) and at the axis maximum every
@@ -933,6 +946,26 @@ fn t_audit(): i64 {
     check(open_it() > 0, 1);
     check(rekha_var_set_axis(g_f, 0, 550 * 65536), 1);
     check(rekha_var_coord(g_f, 0), 65536);
+    # ⭐ avar 2.0's store (1.3.1) puts the maximum at +0.5, region 0's peak: 100 + 10, 200 + 30, where +1 draws the
+    # default. The glyph is the first thing asked after the axis moved, each time
+    opts_reset();
+    o_fvar = 1;
+    o_avar = 1;
+    o_avar2 = 1;
+    o_avst = 1;
+    check(open_it() > 0, 1);
+    check(load(0), 2);
+    pt(0, 100, 200, 1);
+    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+    check(load(0), 2);
+    pt(0, 110, 230, 1);
+    check(rekha_var_coord(g_f, 0), 32768);
+    check(rekha_var_reset(g_f), 1);
+    check(load(0), 2);
+    pt(0, 100, 200, 1);
+    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+    check(load(0), 2);
+    pt(0, 110, 230, 1);
     # ⛔ an axis whose min (500) sits above its default (400) is no range: it stays at its default
     # whatever is asked, FreeType's rule — it normalised to -1.5 through 1.1.1
     opts_reset();
@@ -943,7 +976,7 @@ fn t_audit(): i64 {
     check(rekha_var_coord(g_f, 0), 0);
     check(rekha_var_set_axis(g_f, 0, 100 * 65536), 1);
     check(rekha_var_coord(g_f, 0), 0);
-    # ⛔ a refused region-scalar array (32 KB; the 512-byte coordinate array is granted): 0, and the
+    # ⛔ a refused region-scalar array (32 KB; the 48 bytes of the one coordinate are granted): 0, and the
     # coordinate does not move, so rekha_var_coord and the glyph agree on the default
     opts_reset();
     o_fvar = 1;
@@ -1062,11 +1095,41 @@ fn t_audit126(): i64 {
     check(load64(g_f + 328), 0 - 1);
     check(rekha_var_reset(g_f), 1);
     check(load64(g_f + 328), 0);
+    var k = 0;
+
+    # ⛔ A STORE WHOSE HEAD IS BROKEN, on a face with no other: there is then no array of scalars at all, and nothing
+    # may be worked out into one (1.3.1 nearly wrote it at -8). A glyph that does not blend is what it always was, and
+    # one that does is refused
+    k = 0;
+    while (k < 5) {
+        tab_reset();
+        cs_reset(); cs_n(100); cs_n(200); cs_n(10); cs_n(20); cs_n(30); cs_n(40); cs_n(2); cs_op(16);
+        cs_op(21); cs_n(300); cs_n(0); cs_op(5); tab_add();
+        cs_reset(); cs_n(7); cs_n(8); cs_op(21); cs_n(70); cs_n(0); cs_op(5); tab_add();
+        opts_reset();
+        o_fvar = 1;
+        o_inst = 1;
+        build();
+        if (k == 1) { put_u16(FB, g_ivs, 2); }                          # its format
+        if (k == 2) { put_u32(FB, g_ivs + 2, 0x7FFFFFFF); }             # its region list, past the table
+        if (k == 3) { put_u16(FB, g_ivs + 36, 0x8002); }                # more regions than there may be
+        if (k == 4) { put_u16(FB, g_ivs - 2, 4); }                      # its length
+        g_f = rekha_font_open(FB, g_flen);
+        check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+        check(load64(g_f + 320) != 0, k == 0);
+        check(load64(g_f + 328), 0 - (k == 0));
+        check(load(1), 2);
+        pt(1, 77, 8, 1);
+        check(load(0), 2 * (k == 0));
+        check(rekha_var_set_instance(g_f, 0), 1);
+        check(load(1), 2);
+        k = k + 1;
+    }
 
     # ⛔ A STORE PAST 64 KB, whose u16 length says 65535, and more regions than the array's first 4,096. The
     # subtable names the last two of `o_regs`, each full on at the axis maximum: 100 + 1 + 2, 200 + 3 + 4.
     # Through 1.2.5 the first two drew, 4,097 regions drew the default, and past 64 KB nothing drew
-    var k = 0;
+    k = 0;
     while (k < 6) {
         tab_reset();
         cs_reset(); cs_n(100); cs_n(200); cs_n(1); cs_n(2); cs_n(3); cs_n(4); cs_n(2); cs_op(16);
@@ -1087,8 +1150,8 @@ fn t_audit126(): i64 {
         sd_alloc_set(&taker);
         check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
         sd_alloc_set(0);
-        # 72 bytes, for the four other stores' (absent) scalars and the counts, and the CFF2 store's 4,096 or more
-        if (k < 2) { check(g_took, 72 + 32768); } else { check(g_took, 72 + o_regs * 8); }
+        # 88 bytes, for the five other stores' (absent) scalars and the counts, and the CFF2 store's 4,096 or more
+        if (k < 2) { check(g_took, 88 + 32768); } else { check(g_took, 88 + o_regs * 8); }
         check(load(0), 2);
         pt(0, 103, 207, 1);
         k = k + 1;
@@ -1103,8 +1166,8 @@ fn t_audit126(): i64 {
     o_inst = 1;
     check(open_it() > 0, 1);
     check(rekha_var_instance_count(g_f), 1);
-    g_refuse_from = 4096;                               # the scalar array, then the coordinates too
-    while (g_refuse_from >= 512) {
+    g_refuse_from = 4096;                               # the scalar array, then the one axis's 48 bytes too
+    while (g_refuse_from >= 48) {
         sd_alloc_set(&big_refuser);
         check(rekha_var_set_instance(g_f, 0), 0);
         sd_alloc_set(0);
@@ -1112,7 +1175,7 @@ fn t_audit126(): i64 {
         check(load(0), 2);
         pt(0, 100, 200, 1);
         check(open_it() > 0, 1);
-        g_refuse_from = g_refuse_from - 3584;
+        g_refuse_from = g_refuse_from - 4048;
     }
     check(rekha_var_set_instance(g_f, 0), 1);
     check(rekha_var_coord(g_f, 0), 65536);

@@ -158,10 +158,11 @@ fn rekha_rd_i8(buf, off): i64 {
 #   +272 fvar_axes  (i64 — the axis record array of `fvar`, 0 = the font has no usable axes)
 #   +280 axis_count  +288 axis_size (fvar's own axisSize, so a longer record still indexes right)
 #   +296 avar        (i64 — the avar table, 0 = none)   +304 file_len (bounds the CFF2 store)
-#   +312 var_coords  (i64 — normalized coordinates, one 16.16 per axis; 0 until an axis is set)
-#   +320 var_scalars (i64 — one 16.16 scalar per region of the CFF2 variation store; 0 until set. In the 40
-#                      bytes before it, that store's region count and the scalar arrays of HVAR, VVAR, MVAR
-#                      and GDEF: rekha_var_build_scalars, src/var.cyr)
+#   +312 var_coords  (i64 — normalized coordinates, one 16.16 per axis; 0 until an axis is set. In the 40 bytes
+#                      before them, avar 2.0's store and what has been worked out: rekha_var_arm, src/var.cyr)
+#   +320 var_scalars (i64 — one 16.16 scalar per region of the CFF2 variation store; 0 until set. In the 48
+#                      bytes before it, that store's region count and the scalar arrays of HVAR, VVAR, MVAR,
+#                      GDEF and avar: rekha_var_scalars_arm, src/var.cyr)
 #   +336 gvar        (i64 — the 'gvar' table, 0 = the font has none)
 #   +344 gvar_scratch (i64 — the per-glyph delta / touched scratch, allocated by rekha_var_set_axis)
 #   +352 file_len     (again, so gvar's reads are bounded without another indirection). 0.4.12.

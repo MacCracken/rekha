@@ -1,7 +1,7 @@
 # rekha — Roadmap
 
-> **Status:** stable — **1.3.0** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
-> promised for 1.x. Open filings: **none**. **Next: 1.3.1, `avar` 2.0's variation store.**
+> **Status:** stable — **1.3.1** (cyrius 6.7.24, sadish 0.12.1); the API frozen at 0.9.0 and
+> promised for 1.x. Open filings: **none**. **Next: 1.4.0, the web containers.**
 > Every item of work has a release below. | **Last updated:** 2026-12-24
 >
 > This file is the **forward ladder**: **▶ Next**, then **▶ Scheduled**, every release pinned.
@@ -10,7 +10,7 @@
 > re-listed here: a finished item leaves.
 >
 > Every item carries a `path:line` or a grep, because an item nobody can check is a wish. Line
-> numbers are as of 1.3.0; the function or message named beside each one is the durable anchor.
+> numbers are as of 1.3.1; the function or message named beside each one is the durable anchor.
 
 ## What 1.x means here
 
@@ -44,7 +44,7 @@ stability promise in [`docs/api/README.md`](../api/README.md):
 
 ---
 
-## ▶ Next — 1.3.1, `avar` 2.0's variation store (patch)
+## ▶ Next — 1.4.0, the opens say why; metadata; one inflate per collection (minor)
 
 The first slot of the ladder below.
 
@@ -52,22 +52,13 @@ The first slot of the ladder below.
 
 ## ▶ Scheduled — the 1.x ladder
 
-### 1.3.x — what a composite and a variable font mean for metrics
-
-#### 1.3.1 — `avar` 2.0's variation store (patch)
-
-- The DeltaSetIndexMap reader 0.6.0 built for HVAR, wired into `avar` 2.0's mapping
-  (`src/var.cyr:23-29`; the segment maps already apply). An `avar` 2.0 font's normalised coordinates
-  are wrong against its own tables until then — a fix, measured with fontTools as
-  `scripts/metrics_var_diff.py` measures the rest.
-
 ### 1.4.x — the web containers, completed
 
 #### 1.4.0 — the opens say why; metadata; one inflate per collection (minor)
 
 - **`_why` twins for the container opens** — `rekha_font_open_woff` (`src/woff.cyr:248`),
   `rekha_font_open_woff2` / `_index` / `rekha_font_open_any` (`src/woff2.cyr:1605-1637`) — as 0.7.0
-  gave `rekha_font_open` and `_index` theirs (`src/sfnt.cyr:307`, `:356`). They are the deepest
+  gave `rekha_font_open` and `_index` theirs (`src/sfnt.cyr:308`, `:357`). They are the deepest
   pipeline in the library and answer a bare 0 (ADR 0004, ADR 0006).
 - **Accessors for the metadata and private blocks**, which both readers validate for position only
   (`src/woff.cyr:37`, *"validated for position only and not copied"*; `src/woff2.cyr:49`) and the
@@ -99,8 +90,8 @@ Each line below waits for its entry condition and keeps its number while it wait
 - **`GETINFO` answers a consumer can set** — rotated, stretched, ClearType, the version — fixed today
   (`rekha_hint_op_getinfo`, `src/hint.cyr:2121`), so a consumer applying its own transform cannot tell
   the font.
-- **An `hdmx`-aware hinted advance**, as a new call beside `rekha_hint_advance_px` (`src/hint.cyr:4645`,
-  `:4651`; ref2143/ttgload.c:2302-2313): on a synthetic face 4 of 4 advances differ at the listed
+- **An `hdmx`-aware hinted advance**, as a new call beside `rekha_hint_advance_px` (`src/hint.cyr:4646`,
+  `:4652`; ref2143/ttgload.c:2302-2313): on a synthetic face 4 of 4 advances differ at the listed
   ppem; 0 of 1,751 host `glyf` fonts carry the table. **Two real faces do** (1.2.1): PT Serif Italic and
   Ubuntu Bold Italic, 69 listed sizes, 65,011 loads. rekha's fitted advance is the table's byte in all but
   28, and those are one glyph, Ubuntu's U+F000, whose byte is 0 where its `hmtx` advance is 977 units — so
@@ -123,7 +114,7 @@ Each line below waits for its entry condition and keeps its number while it wait
   once since 1.2.6); `pp1.y` and `pp2.y` of a varied composite unscaled, as FreeType leaves them;
   `prep` re-run only when the face has `cvar` (`rekha_hint_axes_changed`, `src/hint.cyr:931`;
   ref2143/ttgxvar.c:3993-3997); `GETINFO`'s variation bit and `GETVARIATION`'s gate as FreeType keeps
-  them (`:2115`, `:2193`); the HVAR lsb delta on the hinted pp1 (`rekha_hint_hmetrics`, `:3670`;
+  them (`:2115`, `:2194`); the HVAR lsb delta on the hinted pp1 (`rekha_hint_hmetrics`, `:3671`;
   FreeType leaves `lsb_adjust` NULL, ref2143/ttdriver.c:559). `docs/api/hint.md` states the instance
   off-reference; it moves with the measurement, as a fix.
 
@@ -181,25 +172,25 @@ docs/development/roadmap.md"* point here. `src/hint.cyr` unless another file is 
 
 | divergence | where | stands as |
 |---|---|---|
-| **Refuses** what FreeType's default mode reads as 0 or skips: a control value past the table, a point outside its zone, a storage index, a short stack — the glyph reloads scaled and unhinted, named through `rekha_hint_error` | `"RCVT index"` `:2054`; `"MIAP cvt"` / `"MIRP cvt"` `:2715`, `:2973`; `rekha_hint_pt_ok` `:1233`; `rekha_hint_op_mem` `:2028`; `"stack underflow"` `:636` | kept (ADR 0002, confirmed for 1.x at 1.0.0); opt-in alternative → **1.5.0** |
+| **Refuses** what FreeType's default mode reads as 0 or skips: a control value past the table, a point outside its zone, a storage index, a short stack — the glyph reloads scaled and unhinted, named through `rekha_hint_error` | `"RCVT index"` `:2054`; `"MIAP cvt"` / `"MIRP cvt"` `:2716`, `:2974`; `rekha_hint_pt_ok` `:1233`; `rekha_hint_op_mem` `:2028`; `"stack underflow"` `:636` | kept (ADR 0002, confirmed for 1.x at 1.0.0); opt-in alternative → **1.5.0** |
 | **Refuses** five operands FreeType's default mode ignores: an `SZPx` or `SHZ` zone past 1, an `SHC` contour past the zone's, a `CINDEX` past the stack, an `INSTCTRL` selector or value it does not define. In `prep` the refusal is the size's, which then has no hinted glyph | `"SZP zone"`, `"SHZ zone"`, `"SHC contour"`, `"CINDEX"`, `"INSTCTRL"` | kept (1.2.6, ADR 0002) — no program of 1,927 host face loads at 3 sizes has one |
 | An `IF` or `ELSE` left open at the end of a function is **refused**, where FreeType's skip runs on into the bytes after it; an `IDEF` of `0x92` runs without the extra stack slot FreeType gives that opcode | `rekha_hint_skip_if`, `"ELSE without EIF"`; `rekha_hint_exec` | kept (1.2.6) — only damaged programs do it |
-| A program refusal unhints the **whole** glyph, where FreeType keeps a partially hinted component | `:3639-3641`; the file header, `:27-28` | kept; → **1.5.0**'s opt-in mode |
-| `SHZ` in a NESTED composite's program: FreeType walks `first_point` slots past its contours and writes past its points array; rekha **clamps** at the sub-zone's end | `rekha_hint_op_shz` `:2529`; `rekha_hint_first_point` `:1105`; unit rows `comp_nested_first_point`, `comp_nested_shz_low` | kept — FreeType's is an out-of-bounds write |
+| A program refusal unhints the **whole** glyph, where FreeType keeps a partially hinted component | `:3640-3642`; the file header, `:27-28` | kept; → **1.5.0**'s opt-in mode |
+| `SHZ` in a NESTED composite's program: FreeType walks `first_point` slots past its contours and writes past its points array; rekha **clamps** at the sub-zone's end | `rekha_hint_op_shz` `:2530`; `rekha_hint_first_point` `:1105`; unit rows `comp_nested_first_point`, `comp_nested_shz_low` | kept — FreeType's is an out-of-bounds write |
 | FreeType's composite recursion cap of 100 is not modelled; the outline loader's caps apply and the zone is sized from `maxp` | `src/glyf.cyr:133-137`; `REKHA_HINT_MAXZONE` `:316`; `"glyph zone cap"` / `"contour cap"` `:973-974` | kept; on 1,129 hinted host faces they refuse nothing |
-| The **scan-type bits** FreeType ORs into an instructed glyph's first tag byte are not kept | `rekha_hint_outline`'s header, `:4598` | kept; the oracle masks with 0x19 |
-| **`hdmx` is not read** | `:4645`, `rekha_hint_advance_px` `:4651` | → **1.5.0** (a new call); 28 of 65,011 loads differ on the two real faces measured (1.2.1) |
-| **Variable instances are hinted off-reference** (no `cvar`, a start from whole units, `prep` re-run on every axis change, the variation bit, the lsb delta on pp1, a composite's `pp1.y` / `pp2.y` scaled like its other phantoms) | `rekha_hint_glyph`'s header `:4449`; `rekha_hint_axes_changed` `:931`; `:2121`, `:2199`, `:3682` | → **1.5.1** |
+| The **scan-type bits** FreeType ORs into an instructed glyph's first tag byte are not kept | `rekha_hint_outline`'s header, `:4599` | kept; the oracle masks with 0x19 |
+| **`hdmx` is not read** | `:4646`, `rekha_hint_advance_px` `:4652` | → **1.5.0** (a new call); 28 of 65,011 loads differ on the two real faces measured (1.2.1) |
+| **Variable instances are hinted off-reference** (no `cvar`, a start from whole units, `prep` re-run on every axis change, the variation bit, the lsb delta on pp1, a composite's `pp1.y` / `pp2.y` scaled like its other phantoms) | `rekha_hint_glyph`'s header `:4450`; `rekha_hint_axes_changed` `:931`; `:2121`, `:2200`, `:3683` | → **1.5.1** |
 | A `REPEAT` count past the last point is **clamped** — a leniency: FreeType refuses the glyph (ref2143/ttgload.c:451-452) | `src/glyf.cyr:250-254` | kept |
-| Four `loca` rules FreeType sanitizes are **refused**: offsets running backwards, the last glyph's end past `glyf`, any other end or start past it, and an entry past a `loca` too short for `maxp`'s glyphs | `rekha_glyf_span`, `src/sfnt.cyr:822`; its header, `:804-814` | kept; empty on every face measured |
-| An `OS/2` shorter than 78 bytes is absent to rekha, so `hhea` decides the vertical phantoms | `rekha_hint_vmetrics` `:3726` | kept — the saner rule |
+| Four `loca` rules FreeType sanitizes are **refused**: offsets running backwards, the last glyph's end past `glyf`, any other end or start past it, and an entry past a `loca` too short for `maxp`'s glyphs | `rekha_glyf_span`, `src/sfnt.cyr:823`; its header, `:805-815` | kept; empty on every face measured |
+| An `OS/2` shorter than 78 bytes is absent to rekha, so `hhea` decides the vertical phantoms | `rekha_hint_vmetrics` `:3727` | kept — the saner rule |
 | **Glyph-only bytecode is not run**: no non-empty `fpgm` / `prep` / `cvt ` answers `NO_TABLE "hint tables"`, where FreeType's default load autohints (ref2143/ftobjs.c:1006-1016) | `rekha_hint_present` `:391` | kept — rekha has no autohinter |
-| A composite's `n_ins` or bytes past its `loca` span refuse `TRUNCATED "composite instructions"`; the twilight bound has no +4 band and is the running minimum in one load; org is filled and the phantom tags are 0 when no program runs | `:4312`; `rekha_hint_twilight_bound` `:3511`; `HC_TWCAP` `:263` | kept; the last is observed by nothing |
+| A composite's `n_ins` or bytes past its `loca` span refuse `TRUNCATED "composite instructions"`; the twilight bound has no +4 band and is the running minimum in one load; org is filled and the phantom tags are 0 when no program runs | `:4313`; `rekha_hint_twilight_bound` `:3512`; `HC_TWCAP` `:263` | kept; the last is observed by nothing |
 | A point, contour or reference index ≥ 65536 is **refused**, where FreeType's `FT_UShort` cast wraps it | `rekha_hint_pt_ok`'s comment, `:1228` | kept; only stack arithmetic reaches it |
-| A backward jump before a function's own start is **refused** | `"jump out of range"` `:3289` | kept |
-| The twilight zone is zeroed with its tags and font-unit positions per `prep`; a face whose `prep` is absent gets the default graphics state where 2.14.3 saves a stale one | `rekha_hint_run_prep` `:3581` (comment `:3573`) | kept — the second is a FreeType defect |
-| FreeType's `LOOPCALL` / backward-jump caps and call depth 32 are not modelled: one budget of 1,000,000 steps for `fpgm`, one for `prep` and one for a whole glyph load (an instruction, one skipped, a point or slot one walks, 8 values pushed; 1.2.6) and a depth of 64 | `:119-120`; `rekha_hint_exec` `:3199`; `rekha_hint_call` `:3438` | kept |
-| `INSTCTRL`'s operand order is unobserved in the corpus (the one real site pushes `1 1`); bits 1 and 2 follow `tt_loader_init`'s order on the glyph path | `:88`, `:1946-1955`; `rekha_hint_load_instctrl` `:4385` | kept |
+| A backward jump before a function's own start is **refused** | `"jump out of range"` `:3290` | kept |
+| The twilight zone is zeroed with its tags and font-unit positions per `prep`; a face whose `prep` is absent gets the default graphics state where 2.14.3 saves a stale one | `rekha_hint_run_prep` `:3582` (comment `:3574`) | kept — the second is a FreeType defect |
+| FreeType's `LOOPCALL` / backward-jump caps and call depth 32 are not modelled: one budget of 1,000,000 steps for `fpgm`, one for `prep` and one for a whole glyph load (an instruction, one skipped, a point or slot one walks, 8 values pushed; 1.2.6) and a depth of 64 | `:119-120`; `rekha_hint_exec` `:3200`; `rekha_hint_call` `:3439` | kept |
+| `INSTCTRL`'s operand order is unobserved in the corpus (the one real site pushes `1 1`); bits 1 and 2 follow `tt_loader_init`'s order on the glyph path | `:88`, `:1946-1955`; `rekha_hint_load_instctrl` `:4386` | kept |
 | `GETINFO`'s answers are fixed: version 35, no ClearType, not rotated, not stretched, grayscale — 0 inside `fpgm`, as FreeType has it | `rekha_hint_op_getinfo` `:2121` | → **1.5.0** |
 | A face with **no `hhea` or `hmtx`** opens, and its unhinted outlines stay where their records put them; the hinted loader takes the missing bearing as 0. FreeType does not open such a face, and HarfBuzz takes it as 0 | `rekha_glyf_origin`, `src/glyf.cyr`; `rekha_hint_hmetrics`, `src/hint.cyr` | kept — no reference to follow |
 | A last `kern` subtable too long for its u16 length is read **whole**, as HarfBuzz and fontTools read it, where FreeType reads the pairs the declared length covers — 9,807 of PT Serif Italic's 20,730 — and answers 0 for the rest | `rekha_kern_table_pair`, `src/kern.cyr` | kept (1.2.2) |
@@ -213,6 +204,9 @@ docs/development/roadmap.md"* point here. `src/hint.cyr` unless another file is 
 | A WOFF2 **collection** with a table no face names is refused, where FreeType opens it | `rekha_w2_coll`, `src/woff2.cyr` | kept (0.4.10; recorded in 1.2.6) |
 | A CFF contour that ends where it began keeps its closing point, and a line of no length its point, which FreeType drops; a scaled component's half unit rounds up, where FreeType's rounds away from zero | `scripts/outline_diff.py`'s header, which checks both | kept — the drawn path is the same; ADR 0005 |
 | A `gvar` glyph offset array that runs **backwards** is refused — the table is not read — where FreeType raises the entry to the running maximum (ttgxvar.c:1901-1923) | `rekha_gvar_resolve`, `src/gvar.cyr:568` | kept — the `loca` rule above; no host face has one |
+| **`avar` 2.0** (1.3.1). An axis delta of 2.0 or more **counts whole**; FreeType's 32-bit sum wraps it, and draws a subset of Amstelvar in which every axis stands at its maximum with GRAD at -0.92 | `rekha_var_settle`, `src/var.cyr` | kept — FreeType's fault; HarfBuzz and fontTools agree with rekha |
+| An `avar` 2.0 with **no segment maps** is read, as HarfBuzz and fontTools read it, where FreeType drops the table | `rekha_var_resolve`, `src/var.cyr` | kept (1.3.1) — the text allows it |
+| A **broken store or index map** in an `avar` 2.0 drops the second stage whole and the segment maps stand. FreeType keeps what it had read of the store, and takes axis for row under a broken map; HarfBuzz 15.0.0 drops the segment maps too. A delta past 1,048,576 leaves its axis where the segment map put it | `rekha_avar_store`, `rekha_var_settle`, `src/var.cyr` | kept (1.3.1, ADR 0002) — damaged tables only |
 | A GPOS **extension subtable whose offset is 0** is passed over and the lookup goes on; HarfBuzz drops the lookup | `rekha_gpos_kern_pair`, `src/gpos.cyr` | kept (1.2.6) — a damaged table either way |
 | A **varied advance out of `gvar`** is the difference of its two phantom points, rounded once, as HarfBuzz and fontTools round it; FreeType rounds each point and can be 1 unit off. One that comes out below 0 is 0, where FreeType's wraps to 16 bits | `rekha_phantom_span`, `src/metrics.cyr` | kept (1.3.0) — ADR 0005's one rounding; the two agree on all 12,637 of the pinned fonts |
 | **GDEF's variation store** is held to FreeType's rules for HVAR's: a region index past the list, or a region list over other axes than `fvar`'s, drops it whole and the kerning stays at its default, where HarfBuzz applies the rows it can read; a pair that would add up more than 32,768 region deltas stays there too | `rekha_gdef_resolve`, `src/gpos.cyr` | kept (1.3.0; ADR 0002) — FreeType applies no GPOS |

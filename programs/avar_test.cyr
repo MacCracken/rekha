@@ -1,0 +1,911 @@
+# programs/avar_test.cyr — RUN test for avar 2.0 (src/var.cyr): the variation store that moves the axes (1.3.1).
+#
+# ⭐ THE FONT IS BUILT HERE — head, maxp, hhea, hmtx (two glyphs, 500 each), OS/2, an fvar of N axes from
+# -100 over 0 to 100, an avar, and an MVAR whose one record moves the strikeout by 10,000 at the first
+# axis's end and by 100 at the second's. So a user value is a coordinate in hundredths, and rekha_mvar_delta
+# says where a reader of the axes has the first two, beside what rekha_var_coord answers. Every expected
+# number is worked out by hand from the avar of its group. scripts/avar2_diff.py holds rekha's coordinates to
+# three other libraries'; what is here is what none of them can say: what a call answers, allocates and leaves.
+#
+# Exit code = failed checks; each failure prints its number, group, got and want.
+
+include "programs/prelude.cyr"
+include "lib/mmap.cyr"                 # mmap_anon / cyr_munmap, for the guard page
+
+var g_fails = 0;
+var g_n = 0;
+var g_group = "";
+
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    var m = "avar_test: check failed at #";
+    syscall(1, 2, m, strlen(m));
+    fmt_int_fd(2, g_n);
+    syscall(1, 2, " (", 2);
+    syscall(1, 2, g_group, strlen(g_group));
+    syscall(1, 2, ") got ", 6);
+    fmt_int_fd(2, got);
+    syscall(1, 2, " want ", 6);
+    fmt_int_fd(2, want);
+    syscall(1, 2, "\n", 1);
+    return 1;
+}
+
+# ── the font ───────────────────────────────────────────────
+var FB = 0;                            # its bytes
+var FB_CAP = 131072;
+var g_at = 0;                          # the build position
+var g_flen = 0;
+var g_f = 0;
+var g_ntab = 0;
+var g_avar = 0;                        # where the built avar, its tail, map and store are
+var g_tail = 0;
+var g_map = 0;
+var g_ivs = 0;
+
+fn w8(v): i64 {
+    store8(FB + g_at, v & 255);
+    g_at = g_at + 1;
+    return 0;
+}
+fn w16(v): i64 {
+    w8(v >> 8);
+    return w8(v);
+}
+fn w32(v): i64 {
+    w16(v >> 16);
+    return w16(v);
+}
+fn p16(at, v): i64 {
+    var keep = g_at;
+    g_at = at;
+    w16(v);
+    g_at = keep;
+    return 0;
+}
+fn p32(at, v): i64 {
+    p16(at, v >> 16);
+    return p16(at + 2, v);
+}
+fn tab(tag): i64 {
+    while ((g_at & 3) != 0) { w8(0); }
+    var e = 12 + g_ntab * 16;
+    p32(e, tag);
+    p32(e + 8, g_at);
+    g_ntab = g_ntab + 1;
+    p16(4, g_ntab);
+    return g_at;
+}
+fn endtab(start): i64 { return p32(12 + g_ntab * 16 - 4, g_at - start); }
+
+# ── what its avar is; opts() puts each back ─────────────────────────
+var o_axes = 2;                        # the fvar's axes, from -100 over 0 to 100
+var o_maps = 2;                        # 0: axisSegmentMapCount 0 · 1: a count of one, too few · 2: an empty map
+# for each axis · 3: and the first axis's is [-1 0 0.5 1] -> [-1 0 0.75 1] · 4: [-1 0 0.5 1] -> [-1 0 1.5 1]
+# · 5: [-1 -0.5 0 1] -> [-1 -1.5 0 1]
+var o_ver = 2;                         # major version
+var o_store = 1;                       # 0: a NULL store
+var o_map = 0;                         # DeltaSetIndexMap: 0 none · 1 format 0 · 2 format 1 · 3 of no entries · 4 an
+# entry format's reserved bit · 5 format 2 · 6 names a subtable past the store's
+var o_entries = 0;                     # its entries, as many as g_entry has been given
+var o_long = 0;                        # rows of 32-bit and 16-bit deltas, not 16 and 8
+var o_null = 0;                        # 1: a NULL subtable before the store's one, whose rows are then outer 1's
+var o_last = 0;                        # 1: the index map after the store, at the table's end
+var o_on = 1;                          # the axis the stores' second region is on
+var o_hvar = 0;                        # 1: an HVAR, each glyph's row the MVAR's
+var o_inst = 0;                        # a named instance: 50, 100, and 0 for the rest
+var g_entry = 0;                       # i64[]: outer << 16 | inner, or 0xFFFFFFFF for no variation
+var g_row = 0;                         # i64[][2]: each row's deltas for the two regions
+var g_nrow = 0;
+
+fn opts(): i64 {
+    o_axes = 2;
+    o_maps = 2;
+    o_ver = 2;
+    o_store = 1;
+    o_map = 0;
+    o_entries = 0;
+    o_long = 0;
+    o_null = 0;
+    o_last = 0;
+    o_on = 1;
+    o_hvar = 0;
+    o_inst = 0;
+    g_nrow = 0;
+    return 0;
+}
+fn row(a, b): i64 {
+    store64(g_row + g_nrow * 16, a);
+    store64(g_row + g_nrow * 16 + 8, b);
+    g_nrow = g_nrow + 1;
+    return 0;
+}
+fn entry(outer, inner): i64 {
+    store64(g_entry + o_entries * 8, outer * 65536 + inner);
+    o_entries = o_entries + 1;
+    return 0;
+}
+
+# An ItemVariationStore over two regions, the first axis's (0, 1, 1) and axis o_on's, with g_row's rows
+fn store_of(long): i64 {
+    var s = g_at;
+    var at = 12 + o_null * 4;                           # the region list
+    w16(1); w32(at); w16(1 + o_null);
+    if (o_null != 0) { w32(0); }
+    w32(at + 4 + 12 * o_axes);
+    w16(o_axes); w16(2);
+    var r = 0;
+    while (r < 2) {
+        var a = 0;
+        while (a < o_axes) {
+            w16(0);
+            if (a == r * o_on) { w16(0x4000); w16(0x4000); } else { w16(0); w16(0); }
+            a = a + 1;
+        }
+        r = r + 1;
+    }
+    w16(g_nrow); w16(long * 0x8000 + 1); w16(2); w16(0); w16(1);
+    r = 0;
+    while (r < g_nrow) {
+        var x = load64(g_row + r * 16);
+        var y = load64(g_row + r * 16 + 8);
+        if (long != 0) { w32(x); w16(y); } else { w16(x); w8(y); }
+        r = r + 1;
+    }
+    return s;
+}
+
+# its DeltaSetIndexMap, and where the tail says that is
+fn map_of(): i64 {
+    g_map = g_at;
+    p32(g_tail, g_map - g_avar);
+    w8(o_map == 2);
+    w8(0x3F);                                           # four bytes, sixteen inner bits
+    if (o_map == 2) { w32(o_entries); } else { w16(o_entries); }
+    var i = 0;
+    while (i < o_entries) {
+        w32(load64(g_entry + i * 8));
+        i = i + 1;
+    }
+    if (o_map == 3) { p16(g_map + 2, 0); }
+    if (o_map == 4) { p16(g_map, 0x7F); }
+    if (o_map == 5) { p16(g_map, 0x023F); }
+    if (o_map == 6) { p16(g_map + 4, 1); }
+    return 0;
+}
+
+fn avar_of(): i64 {
+    g_avar = tab(0x61766172);
+    w16(o_ver); w16(0); w16(0);
+    if (o_maps == 0) { w16(0); }
+    if (o_maps == 1) { w16(1); w16(0); }
+    if (o_maps >= 2) {
+        w16(o_axes);
+        var a = 0;
+        while (a < o_axes) {
+            if (a == 0 && o_maps == 3) {
+                w16(4);
+                w16(0xC000); w16(0xC000); w16(0); w16(0); w16(0x2000); w16(0x3000); w16(0x4000); w16(0x4000);
+            }
+            if (a == 0 && o_maps == 4) {
+                w16(4);
+                w16(0xC000); w16(0xC000); w16(0); w16(0); w16(0x2000); w16(0x6000); w16(0x4000); w16(0x4000);
+            }
+            if (a == 0 && o_maps == 5) {
+                w16(4);
+                w16(0xC000); w16(0xC000); w16(0xE000); w16(0xA000); w16(0); w16(0); w16(0x4000); w16(0x4000);
+            }
+            if (a != 0 || o_maps == 2) { w16(0); }
+            a = a + 1;
+        }
+    }
+    g_tail = g_at;
+    if (o_ver == 1) { return endtab(g_avar); }
+    w32(0); w32(0);
+    if (o_map != 0 && o_last == 0) { map_of(); }
+    g_ivs = store_of(o_long);
+    if (o_map != 0 && o_last != 0) { map_of(); }
+    if (o_store != 0) { p32(g_tail + 4, g_ivs - g_avar); }
+    return endtab(g_avar);
+}
+
+fn open_it(): i64 {
+    g_at = 0;
+    g_ntab = 0;
+    while (g_at < 12 + 8 * 16) { w8(0); }
+    p32(0, 0x00010000);
+    var t = tab(0x68656164);                            # head: 1000 units an em, long loca
+    w32(0x00010000); w32(0); w32(0); w32(0x5F0F3CF5); w16(0); w16(1000);
+    while (g_at < t + 50) { w8(0); }
+    w16(1); w16(0);
+    endtab(t);
+    t = tab(0x6D617870);
+    w32(0x00005000); w16(2);
+    endtab(t);
+    t = tab(0x68686561);
+    w32(0x00010000); w16(800); w16(0 - 200);
+    while (g_at < t + 34) { w8(0); }
+    w16(2);
+    endtab(t);
+    t = tab(0x686D7478);
+    w16(500); w16(0); w16(500); w16(0);
+    endtab(t);
+    t = tab(0x4F532F32);
+    w16(4);
+    while (g_at < t + 96) { w8(0); }
+    endtab(t);
+    t = tab(0x66766172);
+    var n = 0;
+    if (o_inst != 0) { n = 1; }
+    w16(1); w16(0); w16(16); w16(2); w16(o_axes); w16(20); w16(n); w16(4 + 4 * o_axes);
+    var a = 0;
+    while (a < o_axes) {
+        w32(0x41303030 + a); w32(0 - 6553600); w32(0); w32(6553600); w16(0); w16(256);
+        a = a + 1;
+    }
+    if (n != 0) {
+        w16(257); w16(0); w32(50 * 65536); w32(100 * 65536);
+        a = 2;
+        while (a < o_axes) { w32(0); a = a + 1; }
+    }
+    endtab(t);
+    avar_of();
+    var keep = g_nrow;                                  # MVAR's store has a row of its own, and HVAR's has two
+    var x = load64(g_row);
+    var y = load64(g_row + 8);
+    var x1 = load64(g_row + 16);
+    var y1 = load64(g_row + 24);
+    o_null = 0;
+    if (o_hvar != 0) {
+        g_nrow = 0;
+        row(10000, 100);
+        row(10000, 100);
+        t = tab(0x48564152);
+        w32(0x00010000); w32(20); w32(0); w32(0); w32(0);
+        store_of(0);
+        endtab(t);
+    }
+    g_nrow = 0;
+    row(10000, 100);
+    t = tab(0x4D564152);
+    w16(1); w16(0); w16(0); w16(8); w16(1); w16(20);
+    w32(0x7374726F); w16(0); w16(0);                   # stro
+    store_of(0);
+    endtab(t);
+    g_nrow = keep;
+    store64(g_row, x);
+    store64(g_row + 8, y);
+    store64(g_row + 16, x1);
+    store64(g_row + 24, y1);
+    g_flen = g_at;
+    g_f = rekha_font_open(FB, g_flen);
+    return g_f != 0;
+}
+
+# both axes at hundredths `x` and `y`; then what they are, and what MVAR makes of them
+fn set2(x, y): i64 {
+    check(rekha_var_set_axis(g_f, 0, x * 65536), 1);
+    return check(rekha_var_set_axis(g_f, 1, y * 65536), 1);
+}
+fn at2(x, y): i64 {
+    # 10,000 x + 100 y, each delta times its 16.16 scalar and the sum rounded once; below 0 no region is on
+    var sx = x;
+    var sy = y;
+    if (sx < 0) { sx = 0; }
+    if (sy < 0) { sy = 0; }
+    check(rekha_mvar_delta(g_f, 0x7374726F), (sx * 10000 + sy * 100 + 32768) / 65536);
+    check(rekha_var_coord(g_f, 0), x);
+    return check(rekha_var_coord(g_f, 1), y);
+}
+
+# ── A) one axis moves another ───────────────────────────────
+fn t_moves(): i64 {
+    g_group = "A moves";
+    # row 0, the first axis's: none. Row 1, the second's: -8192 (half the range) at the first axis's end, and 100 at
+    # its own, 100 / 16384
+    opts();
+    row(0, 0);
+    row(0 - 8192, 100);
+    check(open_it(), 1);
+    check(rekha_var_axis_count(g_f), 2);
+    at2(0, 0);
+    set2(0, 50);                                        # its own: 0.5 + 0.5 * 100 / 16384
+    at2(0, 32768 + 200);
+    check(rekha_var_set_axis(g_f, 0, 50 * 65536), 1);   # ⭐ the first alone is set, and both have moved
+    at2(32768, 32768 + 200 - 16384);
+    check(rekha_var_set_axis(g_f, 0, 100 * 65536), 1);
+    at2(65536, 200);
+    check(rekha_var_set_axis(g_f, 0, 0 - 6553600), 1);  # below 0 its region is off
+    at2(0 - 65536, 32768 + 200);
+    # ⭐ THE STORE IS READ AT THE PLACES THE SEGMENT MAPS GAVE, never at one the store has moved: the second axis at its
+    # end is moved to 0.5 and still adds all of its own 100. And whichever axis is set first, the place is the same
+    set2(100, 100);
+    at2(65536, 65536 - 32768 + 400);
+    check(open_it(), 1);
+    check(rekha_var_set_axis(g_f, 1, 6553600), 1);
+    check(rekha_var_coord(g_f, 1), 65536);              # 1 + 100 / 16384 is past the end
+    check(rekha_var_set_axis(g_f, 0, 6553600), 1);
+    at2(65536, 65536 - 32768 + 400);
+    # a value between units: 0.25 * -8192 / 16384, and 100 * 0.75 = 75
+    set2(25, 75);
+    at2(16384, 49152 - 8192 + 300);
+    # past either end is the end
+    opts();
+    row(0, 0);
+    row(0 - 30000, 0);
+    check(open_it(), 1);
+    set2(100, 0);
+    at2(65536, 0 - 65536);
+    set2(100, 100);                                     # 1 - 30000 / 16384 is within them
+    at2(65536, 65536 - 120000);
+    # ⛔ a delta of 2.0 or more, which FreeType 2.14.3 wraps at 16 bits: -40,000 there is +25,536
+    opts();
+    o_long = 1;
+    row(0, 0);
+    row(0 - 40000, 0);
+    check(open_it(), 1);
+    set2(100, 100);
+    at2(65536, 0 - 65536);
+    # 64.0 is the most a row may say: the axis stays where its segment map put it past that
+    opts();
+    o_long = 1;
+    row(0, 0);
+    row(0 - 1048576, 0);
+    check(open_it(), 1);
+    set2(100, 100);
+    at2(65536, 0 - 65536);
+    opts();
+    o_long = 1;
+    row(0, 0);
+    row(0 - 1048577, 0);
+    check(open_it(), 1);
+    set2(100, 100);
+    at2(65536, 65536);
+    return 0;
+}
+
+# ── B) the segment maps before it, and none ─────────────────────────
+fn t_maps(): i64 {
+    g_group = "B segment maps";
+    # 0.25 is mapped to 0.375, and the store is read there: 0.375 * -8192 = -3072 off the second
+    opts();
+    o_maps = 3;
+    row(0, 0);
+    row(0 - 8192, 0);
+    check(open_it(), 1);
+    set2(25, 0);
+    at2(24576, 0 - 12288);
+    # ⭐ A PLACE PAST 1.0, which a map may give, is held there only once the delta is on it: 0.5 is mapped to 1.5, and
+    # half the range comes off at the second's end. The first axis's own region has it past its end, so off
+    opts();
+    o_maps = 4;
+    o_long = 1;
+    row(0, 0 - 8192);
+    row(0 - 8192, 0);
+    check(open_it(), 1);
+    set2(50, 100);
+    at2(65536, 65536);
+    set2(25, 100);
+    at2(49152 - 32768, 65536 - 24576);
+    set2(50, 50);                                       # 1.5 - 0.25
+    at2(65536, 32768);
+    # and so below -1.0: -0.5 is mapped to -1.5, and half the range goes on at the second's end
+    opts();
+    o_maps = 5;
+    o_long = 1;
+    row(0, 8192);
+    row(0, 0);
+    check(open_it(), 1);
+    set2(0 - 50, 100);
+    at2(0 - 65536, 65536);
+    set2(0 - 25, 100);                                  # -0.75 + 0.5
+    at2(0 - 16384, 65536);
+    opts();                                             # and with no store it is held at once
+    o_maps = 4;
+    o_store = 0;
+    row(0, 0);
+    check(open_it(), 1);
+    set2(50, 100);
+    at2(65536, 65536);
+    # 2.0 may have no segment maps at all; FreeType reads no such table
+    opts();
+    o_maps = 0;
+    row(0, 0);
+    row(0 - 8192, 0);
+    check(open_it(), 1);
+    set2(25, 0);
+    at2(16384, 0 - 8192);
+    # 1.0 must have one an axis, and has no store: what would be the offsets are not read
+    opts();
+    o_maps = 3;
+    o_ver = 1;
+    row(0, 0);
+    row(0 - 8192, 0);
+    check(open_it(), 1);
+    set2(25, 0);
+    at2(24576, 0);
+    # ⛔ and a table that is not one counts as none, its store too: a 1.0 with no maps, a 2.0 with fewer than it has
+    # axes, and a 3.0
+    var k = 0;
+    while (k < 3) {
+        opts();
+        if (k == 0) { o_ver = 1; }
+        if (k == 2) { o_ver = 3; }
+        o_maps = k;
+        if (k == 2) { o_maps = 3; }
+        row(0, 0);
+        row(0 - 8192, 0);
+        check(open_it(), 1);
+        check(rekha_var_axis_count(g_f), 2);
+        set2(25, 0);
+        at2(16384, 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# ── C) which row an axis has ─────────────────────────────────
+fn t_index(): i64 {
+    g_group = "C index map";
+    var form = 1;
+    while (form <= 2) {
+        opts();
+        o_map = form;
+        row(0 - 8192, 0);
+        row(0, 0);
+        entry(0, 1);
+        entry(0, 0);
+        check(open_it(), 1);
+        set2(50, 50);
+        at2(32768, 32768 - 16384);
+        # an axis past the map has its last entry
+        o_entries = 0;
+        entry(0, 0);
+        check(open_it(), 1);
+        set2(50, 50);
+        at2(32768 - 16384, 32768 - 16384);
+        # the entry that says "no variation", and a row that is not there
+        o_entries = 0;
+        entry(0xFFFF, 0xFFFF);
+        entry(0, 0);
+        check(open_it(), 1);
+        set2(50, 50);
+        at2(32768, 32768 - 16384);
+        o_entries = 0;
+        entry(0, 0);
+        entry(0, 2);
+        check(open_it(), 1);
+        set2(50, 50);
+        at2(32768 - 16384, 32768);
+        form = form + 1;
+    }
+    # a map of no entries is none: axis i has row i
+    opts();
+    o_map = 3;
+    row(0 - 8192, 0);
+    row(0, 0);
+    entry(0, 1);
+    check(open_it(), 1);
+    set2(50, 50);
+    at2(32768 - 16384, 32768);
+    # and an axis with no row stays
+    opts();
+    row(0 - 8192, 0);
+    check(open_it(), 1);
+    set2(50, 50);
+    at2(32768 - 16384, 32768);
+    return 0;
+}
+
+# ── D) what is not read: the segment maps stand, and nothing else moves ──────────
+fn alone(): i64 {
+    check(rekha_var_axis_count(g_f), 2);
+    set2(25, 50);
+    return at2(24576, 32768);
+}
+fn sound(): i64 {
+    opts();
+    o_maps = 3;
+    row(0, 0);
+    row(0 - 8192, 0);
+    return open_it();
+}
+fn again(): i64 {
+    g_f = rekha_font_open(FB, g_flen);
+    return alone();
+}
+fn t_refuses(): i64 {
+    g_group = "D refusals";
+    check(sound(), 1);
+    set2(25, 50);
+    at2(24576, 32768 - 12288);                          # it is read when nothing is wrong
+    opts();
+    o_maps = 3;
+    o_store = 0;
+    row(0, 0);
+    row(0 - 8192, 0);
+    check(open_it(), 1);
+    alone();
+    var bad = 4;                                        # ⛔ a broken map takes the store with it: row i is not axis i's
+    while (bad <= 6) {
+        opts();
+        o_maps = 3;
+        o_map = bad;
+        row(0 - 8192, 0);
+        row(0 - 8192, 0);
+        entry(0, 0);
+        check(open_it(), 1);
+        alone();
+        bad = bad + 1;
+    }
+    check(sound(), 1);
+    p16(g_ivs, 2);                                      # the store's format
+    again();
+    check(sound(), 1);
+    p32(g_ivs + 2, 0x7FFFFFFF);                         # its region list
+    again();
+    check(sound(), 1);
+    p16(g_ivs + 12, 1);                                 # regions over another number of axes
+    again();
+    check(sound(), 1);
+    p32(g_ivs + 8, 0x7FFFFFFF);                         # its one subtable
+    again();
+    check(sound(), 1);
+    p32(g_ivs + 8, 0);                                  # its one subtable NULL: sound, and it has no rows
+    again();
+    opts();                                             # ⭐ so the one after it is read
+    o_maps = 3;
+    o_map = 1;
+    o_null = 1;
+    row(0 - 8192, 0);
+    entry(0, 0);
+    entry(1, 0);
+    check(open_it(), 1);
+    set2(25, 50);
+    at2(24576, 32768 - 12288);
+    check(sound(), 1);
+    p16(g_ivs + 40 + 6, 2);                             # a region past the list
+    again();
+    # ⛔ and so in a subtable no axis has a row in: the store goes whole, as in FreeType. The NULL one is put at the
+    # second row's six bytes, which with two of the third's say no items, no words, one region index, and it: 1 or 2
+    var region = 1;
+    while (region <= 2) {
+        opts();
+        o_maps = 3;
+        o_map = 1;
+        o_null = 1;
+        o_long = 1;
+        row(0 - 8192, 0);
+        row(0, 1);
+        row(region * 65536, 0);
+        entry(0, 0);
+        entry(1, 0);
+        check(open_it(), 1);
+        p32(g_ivs + 8, 60);
+        if (region == 1) {
+            g_f = rekha_font_open(FB, g_flen);
+            set2(25, 50);
+            at2(24576, 32768 - 12288);
+        } else { again(); }
+        region = region + 1;
+    }
+    check(sound(), 1);
+    p32(g_tail + 4, 0x7FFFFFFF);                        # the store's offset, and the map's
+    again();
+    check(sound(), 1);
+    p32(g_tail, 0x7FFFFFFF);
+    again();
+    # the table's end: before the offsets, through them, and through the last row
+    var cut = 0;
+    while (cut < 3) {
+        check(sound(), 1);
+        var e = 12;
+        while (rekha_rd_u32(FB, e) != 0x61766172) { e = e + 16; }
+        if (cut == 0) { p32(e + 12, g_tail - g_avar); }
+        if (cut == 1) { p32(e + 12, g_tail - g_avar + 7); }
+        if (cut == 2) { p32(e + 12, rekha_rd_u32(FB, e + 12) - 1); }
+        again();
+        cut = cut + 1;
+    }
+    return 0;
+}
+
+# ── E) instances, the default, and a store that moves it ───────────────────
+fn t_places(): i64 {
+    g_group = "E places";
+    opts();
+    o_inst = 1;
+    row(0, 0);
+    row(0 - 8192, 100);
+    check(open_it(), 1);
+    check(rekha_var_set_instance(g_f, 0), 1);           # (0.5, 1): 1 - 0.25 + 100 / 16384
+    at2(32768, 65536 - 16384 + 400);
+    set2(100, 100);
+    check(rekha_var_set_instance(g_f, 0), 1);           # from anywhere
+    at2(32768, 65536 - 16384 + 400);
+    check(rekha_var_reset(g_f), 1);
+    at2(0, 0);
+    check(rekha_var_set_axis(g_f, 0, 50 * 65536), 1);   # ⛔ the reset took both axes, where the maps had them too
+    at2(32768, 0 - 16384);
+    set2(0, 0);
+    at2(0, 0);
+    # ⭐ a region with no axis is on everywhere, the default included. An axis set to its default moves with it; a font
+    # not set, or reset, is the one rekha reads without any of this
+    opts();
+    row(0, 0);
+    row(8192, 0);
+    check(open_it(), 1);
+    p16(g_ivs + 16 + 2, 0);                             # the first region's peak
+    p16(g_ivs + 16 + 4, 0);
+    g_f = rekha_font_open(FB, g_flen);
+    at2(0, 0);
+    check(rekha_var_set_axis(g_f, 0, 0), 1);
+    at2(0, 32768);
+    check(rekha_var_reset(g_f), 1);
+    at2(0, 0);
+    return 0;
+}
+
+# ── F) memory ───────────────────────────────────────────
+var g_took = 0;
+var g_calls = 0;
+var g_refuse = 0;                                       # refuse the allocation of this number, from 1
+fn hook(n): i64 {
+    g_calls = g_calls + 1;
+    if (g_calls == g_refuse) { return 0; }
+    g_took = g_took + n;
+    return alloc(n);
+}
+fn t_memory(): i64 {
+    g_group = "F memory";
+    # two blocks at the first move and none after it: 40 bytes and 8 an axis, 8 more with a store; and the scalars of
+    # the stores a font has, 88 and 8 a region (MVAR's two, and avar's two)
+    var with = 0;
+    while (with < 2) {
+        opts();
+        o_store = with;
+        row(0, 0);
+        row(0 - 8192, 0);
+        check(open_it(), 1);
+        g_took = 0;
+        g_calls = 0;
+        g_refuse = 0;
+        sd_alloc_set(&hook);
+        set2(50, 50);
+        check(g_calls, 2);
+        check(g_took, 40 + 16 + 16 * with + 88 + 16 + 16 * with);
+        at2(32768, 32768 - 16384 * with);
+        check(rekha_var_set_axis(g_f, 0, 6553600), 1);
+        check(rekha_var_reset(g_f), 1);
+        set2(0, 100);
+        at2(0, 65536);
+        sd_alloc_set(0);
+        check(g_calls, 2);
+        with = with + 1;
+    }
+    # ⛔ a refused block: 0, and both axes at the default until there is memory
+    var k = 1;
+    while (k <= 2) {
+        opts();
+        row(0, 0);
+        row(0 - 8192, 0);
+        check(open_it(), 1);
+        g_calls = 0;
+        g_refuse = k;
+        sd_alloc_set(&hook);
+        check(rekha_var_set_axis(g_f, 0, 50 * 65536), 0);
+        at2(0, 0);
+        check(rekha_var_set_axis(g_f, 0, 50 * 65536), 1);
+        at2(32768, 0 - 16384);
+        sd_alloc_set(0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# ── G) how many axes ──────────────────────────────────────
+fn t_many(): i64 {
+    g_group = "G many axes";
+    # Amstelvar has 92 (64 were the most through 1.3.0). The last axis has row 0, and so have all but the second
+    var n = 64;
+    while (n <= 256) {
+        opts();
+        o_axes = n;
+        o_map = 1;
+        row(0 - 8192, 0);
+        entry(0, 0);
+        entry(0, 1);
+        entry(0, 0);
+        check(open_it(), 1);
+        check(rekha_var_axis_count(g_f), n);
+        check(rekha_var_set_axis(g_f, n - 1, 6553600), 1);
+        check(rekha_var_coord(g_f, n - 1), 65536);
+        set2(100, 100);
+        at2(32768, 65536);
+        check(rekha_var_coord(g_f, 2), 0 - 32768);
+        check(rekha_var_coord(g_f, n - 1), 32768);
+        check(rekha_var_coord(g_f, n), 0);
+        check(rekha_var_set_axis(g_f, n, 0), 0);
+        # a region on the last axis: the first goes back by half of that one's place
+        opts();
+        o_axes = n;
+        o_on = n - 1;
+        o_long = 1;
+        row(0, 0 - 8192);
+        check(open_it(), 1);
+        check(rekha_var_set_axis(g_f, 0, 6553600), 1);
+        check(rekha_var_coord(g_f, 0), 65536);
+        check(rekha_var_set_axis(g_f, n - 1, 50 * 65536), 1);
+        check(rekha_var_coord(g_f, 0), 49152);
+        check(rekha_mvar_delta(g_f, 0x7374726F), 7550);         # 10,000 of 0.75 and 100 of 0.5
+        n = n * 2;
+    }
+    opts();
+    o_axes = 257;
+    row(0, 0);
+    check(open_it(), 1);
+    check(rekha_var_axis_count(g_f), 0);
+    return 0;
+}
+
+# ── H) no byte of it takes the coordinates out of range ────────────────────
+fn t_guard(): i64 {
+    g_group = "H every byte";
+    opts();
+    o_maps = 3;
+    o_map = 1;
+    row(0, 0);
+    row(0 - 8192, 100);
+    entry(0, 1);
+    entry(0, 0);
+    check(open_it(), 1);
+    var bad = 0;
+    var at = g_avar;
+    var end = g_ivs + 60;
+    while (at < end) {
+        var was = load8(FB + at);
+        var bit = 0;
+        while (bit < 8) {
+            store8(FB + at, was ^ (1 << bit));
+            var f = rekha_font_open(FB, g_flen);
+            if (f == 0) { bad = bad + 1; }
+            if (rekha_var_axis_count(f) != 0) {
+                rekha_var_set_axis(f, 0, 6553600);
+                rekha_var_set_axis(f, 1, 50 * 65536);
+                var a = 0;
+                while (a < 2) {
+                    var c = rekha_var_coord(f, a);
+                    if (c < 0 - 65536 || c > 65536) { bad = bad + 1; }
+                    a = a + 1;
+                }
+            }
+            bit = bit + 1;
+        }
+        store8(FB + at, was);
+        at = at + 1;
+    }
+    check(bad, 0);
+    g_f = rekha_font_open(FB, g_flen);
+    set2(100, 50);
+    at2(65536 - 32768 + 200, 32768);
+    return 0;
+}
+
+# ── I) a guard page ───────────────────────────────────────
+# A read past the table that a later rule makes nothing of shows in no answer. Here the font ends where a page does, the
+# next page is unmapped, and such a read kills the suite: the avar is cut at every length, its directory entry with it.
+# ⚠ The store is checked before the index map, so a map in front of it is read only when the table is whole: the map
+# goes last too, in both its formats.
+fn t_page(): i64 {
+    g_group = "I guard page";
+    var map = mmap_anon(FB_CAP + 4096);
+    check(map > 0, 1);
+    if (map <= 0) { return 0; }
+    check(cyr_munmap(map + FB_CAP, 4096), 0);
+    # one more than its 8 + 20 + 8 + 12 + 56 bytes, and a map of format 1 counts its entries in two more
+    cuts_at(map, 1, 0, 105);
+    cuts_at(map, 1, 1, 105);
+    cuts_at(map, 2, 1, 107);
+    # a store that ends with its header, on an axis whose region list is that header: one axis, no regions, and a
+    # subtable whose offset would be the first byte past the table
+    opts();
+    o_axes = 1;
+    o_on = 0;
+    row(0, 0);
+    check(open_it(), 1);
+    p32(g_ivs + 2, 0);
+    p16(4, g_ntab - 1);
+    var ent = 12 + (g_ntab - 2) * 16;
+    check(rekha_rd_u32(FB, ent + 8), g_avar);
+    p32(ent + 12, g_ivs + 8 - g_avar);
+    var f = map + FB_CAP - g_ivs - 8;
+    memcpy(f, FB, g_ivs + 8);
+    g_f = rekha_font_open(f, g_ivs + 8);
+    check(rekha_var_set_axis(g_f, 0, 6553600), 1);
+    return check(rekha_var_coord(g_f, 0), 65536);
+}
+
+# the font with an index map of `kind`, last in its avar or not, with the avar cut at each of `lengths` lengths
+fn cuts_at(map, kind, last, lengths): i64 {
+    opts();
+    o_maps = 3;
+    o_map = kind;
+    o_last = last;
+    row(0, 0);
+    row(0 - 8192, 100);
+    entry(0, 1);
+    entry(0, 0);
+    check(open_it(), 1);
+    p16(4, g_ntab - 1);                                 # without the MVAR, whose entry is the last
+    var ent = 12 + (g_ntab - 2) * 16;
+    check(rekha_rd_u32(FB, ent + 8), g_avar);
+    var cut = rekha_rd_u32(FB, ent + 12);
+    var seen = 0;
+    var moved = 0;
+    while (cut >= 0) {
+        p32(ent + 12, cut);
+        var f = map + FB_CAP - g_avar - cut;
+        memcpy(f, FB, g_avar + cut);
+        g_f = rekha_font_open(f, g_avar + cut);
+        set2(100, 50);
+        moved = moved + (rekha_var_coord(g_f, 1) != 32768) + (rekha_var_coord(g_f, 0) != 65536);
+        seen = seen + 1;
+        cut = cut - 1;
+    }
+    check(moved, 1);                                    # whole, the store moves axis 0; cut anywhere, nothing
+    return check(seen, lengths);
+}
+
+# ── J) whoever asks first after a move ───────────────────────────
+# Nothing is worked out until something asks, so each reader has a handle where it is the first to. (mutate_test has the
+# rest on the seed with the outlines: kerning, the outline, the resolved advances, the bearing and GETVARIATION.)
+fn t_first(): i64 {
+    g_group = "J asked first";
+    var k = 0;
+    while (k < 6) {
+        opts();
+        o_hvar = 1;
+        row(0 - 8192, 0);
+        row(0, 0);
+        check(open_it(), 1);
+        set2(100, 0);                                   # 1 - 0.5: 5,000 of the row's 10,000
+        if (k == 0) { check(rekha_advance_width(g_f, 1), 5500); }
+        if (k == 1) { check(rekha_hvar_advance_delta(g_f, 1), 5000); }
+        if (k == 2) { check(rekha_advance_width_resolved(g_f, 1), 5500); }
+        if (k == 3) { check(rekha_mvar_delta(g_f, 0x7374726F), 5000); }
+        if (k == 4) { check(rekha_var_coord(g_f, 0), 32768); }
+        if (k == 5) { check(rekha_strikeout_position(g_f), 5000); }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    FB = alloc(FB_CAP);
+    g_entry = alloc(16 * 8);
+    g_row = alloc(16 * 16);
+    t_moves();
+    t_maps();
+    t_index();
+    t_refuses();
+    t_places();
+    t_memory();
+    t_many();
+    t_guard();
+    t_page();
+    t_first();
+    if (g_fails == 0) {
+        var ok = "avar_test: PASS (moves, segment maps, the index map, refusals, places, memory, axes, guard, first; ";
+        syscall(1, 1, ok, strlen(ok));
+        fmt_int(g_n);
+        syscall(1, 1, " checks)\n", 9);
+    }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

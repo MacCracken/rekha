@@ -84,9 +84,10 @@ CI, not an aspiration:
   changes the digest); since 0.8.2 every gid is also hinted (238,294 hinted loads over the
   mutants at 1.1.2, a refused mutant answering 0 and an empty view, never a fault).
 - **`programs/mutate_test.cyr`** (1.1.2), in CI on every push: the same differential carried past
-  the TrueType face to ten seeds built in code — a CFF face, the same under the Expert charset (1.2.4), a CFF2
-  variable face, a `gvar` / HVAR / MVAR / GPOS / GDEF face with hinting tables, the same with `vmtx` and no HVAR
-  (1.3.0), the first of those two as a stored and a zlib WOFF,
+  the TrueType face to eleven seeds built in code — a CFF face, the same under the Expert charset (1.2.4), a CFF2
+  variable face, the same with no variation store but its own (1.3.1), a `gvar` / HVAR / MVAR / GPOS / GDEF face with
+  hinting tables, the same with `vmtx` and no HVAR (1.3.0) and an `avar` 2.0 whose store moves its axis (1.3.1), the
+  first of those two as a stored and a zlib WOFF,
   as a WOFF2 with glyf / loca / hmtx transformed and as one with hmtx alone (1.2.6), and the CFF face as a
   Brotli WOFF2 — 1,000 mutants each,
   aimed at the fields the builders mark, with a sentinel gap after every table and every pool

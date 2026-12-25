@@ -26,10 +26,14 @@ the default place and off it.
             HVAR's, and it reads on; a minor version past 3, which the spec says to read as 3 and it reads a draft 1.4
             header out of, with no store; and a delta past 2^20 units, which rekha refuses.
 
-⚠ HALVES. All three round half up, but each carries the sum in its own number of bits, HarfBuzz from coordinates of
-14. A number that near a half may go either way. ⚠ AND FREETYPE ROUNDS AN ADVANCE'S TWO ENDS APART, so a varied one is
-often a unit off the sum rounded once: its two ends must be fontTools' two. Both are counted. ⛔ Nothing else may
-differ, but below 0: rekha answers 0, and FreeType's 16 bits wrap an advance HVAR or VVAR takes there.
+⚠ HALVES. All three round half up, but each carries the sum in its own number of bits. A number next to a half may go
+either way. HarfBuzz's coordinates have 14, which over 92 axes is a quarter of a unit (1.3.1, Amstelvar): where its
+advance is not rekha's it must be fontTools' at HarfBuzz's own coordinates. ⚠ AND FREETYPE ROUNDS AN ADVANCE'S TWO
+ENDS APART, so a varied one is often a unit off the sum rounded once: its two ends must be fontTools' two. Each is
+counted. (Where HarfBuzz's coordinates are all 0 it is at the default, and a composite's advance its own hmtx one.)
+⛔ Nothing else may differ, but where FreeType's 16 bits wrap: an advance that HVAR or VVAR takes below 0, where rekha
+answers 0, and an end that gvar moves by 32,768 or more. Where its avar 2.0 wraps, its axes are put right first
+(avar2_diff.set_axes); one built font in three has such a table.
 ⚠ TWO FAULTS OF HARFBUZZ 15.0.0, both gone from 15.2.0's source, on varied advances without HVAR. A font keeps the
 scalar of a shared peak and answers with it for a later glyph whose tuple has the same peak and a region of its own,
 so each glyph is asked of a new font; one with two such tuples, its own or its components', still may differ. And a
@@ -55,6 +59,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ftshim  # noqa: E402
+import avar2_diff  # noqa: E402
 import gpos_kern_diff as gk  # noqa: E402
 import outline_diff as od  # noqa: E402
 
@@ -64,11 +69,13 @@ BUILT, KERNED, BROKEN, PLACES = 400, 300, 1500, 3
 POINTS = 4096                          # the most points an outline of rekha's has
 MOST = 1 << 20                         # REKHA_VAR_MAXDELTA: a row that moves a number further moves it nowhere
 CHARS = 0x100000                       # glyph g is character CHARS + g, in a private-use plane
-EXACT, HB = 1 / 512, 1 / 16             # how near a half each may round the other way
+EXACT = 1 / 512                        # how near a half a sum may round the other way
 
 # Reads "job" in its working directory: per question the font's length (0: the font before) and bytes, an axis count and
 # each value, a pair count and each pair, all u32 but the values, i32. Writes i32 to "out": whether it opens; then for
-# each glyph the three numbers, each with its error code; then each pair's varied kern and its default one.
+# each glyph the three numbers, each with its error code; then each pair's varied kern and its default one. ⭐ Every
+# second question is asked backwards, the pairs before the glyphs: whichever number a font is asked for first after its
+# axes move is the one that has avar 2.0's store read (1.3.1).
 DUMPER = r'''include "programs/prelude.cyr"
 
 var g_out = 0;
@@ -82,6 +89,27 @@ fn put(v): i64 {
 
 fn u32(p): i64 { return load32(p) & 0xFFFFFFFF; }
 
+fn glyph(f, g, at, back): i64 {
+    var k = 0;
+    while (k < 3) {
+        var what = k;
+        if (back != 0) { what = 2 - k; }
+        g_at = at + what * 8;
+        if (what == 0) { put(rekha_advance_width_resolved(f, g)); }
+        if (what == 1) { put(rekha_advance_height_resolved(f, g)); }
+        if (what == 2) { put(rekha_right_side_bearing(f, g)); }
+        put(rekha_font_error(f));
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn pair(f, q, at): i64 {
+    g_at = at;
+    put(rekha_kern_pair_varied(f, u32(q), u32(q + 4)));
+    return put(rekha_kern_pair(f, u32(q), u32(q + 4)));
+}
+
 fn main(): i64 {
     alloc_init();
     var cap = 536870912;
@@ -91,7 +119,9 @@ fn main(): i64 {
     var p = 0;
     var data = 0;
     var len = 0;
+    var back = 1;
     while (p < n) {
+        back = 1 - back;
         if (u32(buf + p) != 0) {
             len = u32(buf + p);
             data = buf + p + 4;
@@ -110,24 +140,23 @@ fn main(): i64 {
             p = p + 4;
             k = k + 1;
         }
-        var g = 0;
-        while (g < rekha_glyph_count(f)) {
-            put(rekha_advance_width_resolved(f, g));
-            put(rekha_font_error(f));
-            put(rekha_advance_height_resolved(f, g));
-            put(rekha_font_error(f));
-            put(rekha_right_side_bearing(f, g));
-            put(rekha_font_error(f));
-            g = g + 1;
-        }
-        k = u32(buf + p);
+        var ng = rekha_glyph_count(f);
+        var pairs = u32(buf + p);
         p = p + 4;
-        while (k > 0) {
-            put(rekha_kern_pair_varied(f, u32(buf + p), u32(buf + p + 4)));
-            put(rekha_kern_pair(f, u32(buf + p), u32(buf + p + 4)));
-            p = p + 8;
-            k = k - 1;
+        var from = g_at;
+        var i = 0;
+        if (back == 0) {
+            while (i < ng) { glyph(f, i, from + i * 24, 0); i = i + 1; }
+            i = 0;
+            while (i < pairs) { pair(f, buf + p + i * 8, from + ng * 24 + i * 8); i = i + 1; }
+        } else {
+            i = pairs;
+            while (i > 0) { i = i - 1; pair(f, buf + p + i * 8, from + ng * 24 + i * 8); }
+            i = ng;
+            while (i > 0) { i = i - 1; glyph(f, i, from + i * 24, 1); }
         }
+        g_at = from + ng * 24 + pairs * 8;
+        p = p + pairs * 8;
     }
     var fd = syscall(2, "out", 577, 420);
     var w = 0;
@@ -232,11 +261,18 @@ class Tables(object):
                 regions |= {tuple(sorted(v.axes.items())) for v in self.tt["gvar"].variations.get(self.order[q], [])}
         return len({tuple((tag, peak) for tag, (_, peak, _) in q) for q in regions}) < len(regions)
 
+    def row(self, table, field, g, where):
+        """How far HVAR or VVAR moves glyph g's advance, exactly."""
+        from fontTools.varLib.varStore import VarStoreInstancer
+        v, name = self.tt[table].table, self.order[g]
+        index = getattr(v, field)
+        return VarStoreInstancer(v.VarStore, self.tt["fvar"].axes, where)[index.mapping[name] if index else g]
+
     def phantoms(self, g, where):
         """How far `gvar` moves glyph g's phantom points, exactly: the left and right x, the bottom and top y."""
         from fontTools.varLib.models import supportScalar
         ends = [0, 0, 0, 0]
-        for var in self.tt["gvar"].variations.get(self.order[g], []):
+        for var in () if "gvar" not in self.tt else self.tt["gvar"].variations.get(self.order[g], []):
             s = supportScalar(where, var.axes)
             if s:
                 left, right, top, bottom = [q or (0, 0) for q in var.coordinates[-4:]]
@@ -257,7 +293,7 @@ def metrics(t, axes, rows, n, say):
     from fontTools.varLib.varStore import VarStoreInstancer
     where = {}
     if axes:
-        ftshim.set_axes(t.face, axes)
+        n["wrapped"] += avar2_diff.set_axes(t.face, t.data, axes)
         coords = ftshim.blend_axes(t.face, len(axes))
         where = {a: v / 65536 for a, v in zip(t.axes, coords) if v}
         t.hb = t.hb or hb.Face(t.data)
@@ -282,8 +318,10 @@ def metrics(t, axes, rows, n, say):
 
         def advance(kind, got, code, base, moved, low, high, ft, shaped, down=False):
             if not moved:
-                n["below 0"] += ft > 0x7FFF
-                if code or got != (0 if ft > 0x7FFF else ft):
+                under = ft > 0x7FFF and base + t.row(*(("VVAR", "AdvHeightMap") if down else ("HVAR", "AdvWidthMap")),
+                                                     lf, where) < 0
+                n["below 0"] += under
+                if code or got != (0 if under else ft):
                     say("%s of %s: rekha %d (code %d), FreeType %d" % (kind, name, got, code, ft))
                 return
             n["from gvar"] += 1
@@ -291,13 +329,19 @@ def metrics(t, axes, rows, n, say):
             want = max(0, up(exact))
             if code or (got != want and not (near(exact, EXACT) and abs(got - want) == 1)):
                 say("%s of %s: rekha %d (code %d), fontTools %.4f" % (kind, name, got, code, exact))
-            ends = base + up(high) - up(low)
+            wide = (low + 32768) % 65536 - 32768, (high + 32768) % 65536 - 32768        # its deltas are 16.16
+            n["past 32768"] += abs(low - wide[0]) + abs(high - wide[1]) > 1
+            ends = base + up(wide[1]) - up(wide[0])
             if abs(ft - (max(0, ends) if down else ends)) > near(high, EXACT) + near(low, EXACT):
-                say("%s of %s: FreeType %d, not %.4f - %.4f" % (kind, name, ft, base + high, low))
+                say("%s of %s: FreeType %d, not %.4f - %.4f" % (kind, name, ft, base + wide[1], wide[0]))
             n["two roundings"] += got != max(0, ft)
             if got != shaped:
-                if near(exact, HB) and abs(got - shaped) == 1:
-                    n["halves HarfBuzz"] += 1
+                its = [(a, v) for a, v in zip(t.axes, shaper.get_var_coords_normalized()) if v]
+                there = t.phantoms(lf, dict(its))[2 * down:][:2]
+                if not its and shaped == t.tt["vmtx" if down else "hmtx"][name][0]:
+                    n["default in HarfBuzz"] += 1
+                elif abs(max(0, base + there[1] - there[0]) - shaped) <= 0.5 + EXACT:
+                    n["coordinates HarfBuzz"] += 1
                 elif shaped == 0 and lf != g and t.parts(lf) or t.one_peak(g):
                     n["faults of HarfBuzz"] += 1
                 else:
@@ -370,11 +414,12 @@ def kerned(lookups, a, b, store):
     return out
 
 
-def kerning(t, lookups, pairs, axes, got, n, say, shaped=None):
+def kerning(t, lookups, pairs, axes, got, n, say, shaped=None, coords=()):
     from fontTools.varLib.varStore import VarStoreInstancer
-    ftshim.set_axes(t.face, axes)
+    n["wrapped"] += avar2_diff.set_axes(t.face, t.data, axes)
     where = {a: v / 65536 for a, v in zip(t.axes, ftshim.blend_axes(t.face, len(axes)))}
     store = getattr(t.tt["GDEF"].table, "VarStore", None) if "GDEF" in t.tt else None
+    its = VarStoreInstancer(store, t.tt["fvar"].axes, dict(zip(t.axes, coords))) if store else None
     store = VarStoreInstancer(store, t.tt["fvar"].axes, where) if store else None
     for i, ((a, b), (varied, default)) in enumerate(zip(pairs, got)):
         vals = kerned(lookups, t.order[a], t.order[b], store)
@@ -390,8 +435,9 @@ def kerning(t, lookups, pairs, axes, got, n, say, shaped=None):
         if abs(varied - want) > ties:
             say("pair %d %d: rekha %d, fontTools %d" % (a, b, varied, want))
         if shaped is not None and shaped[i] != varied:
-            if abs(shaped[i] - varied) <= ties:
-                n["halves HarfBuzz"] += 1
+            vals = kerned(lookups, t.order[a], t.order[b], its)
+            if abs(shaped[i] - base - sum(up(d) for _, d in vals)) <= sum(near(d, EXACT) for _, d in vals):
+                n["coordinates HarfBuzz"] += 1
             else:
                 say("pair %d %d: rekha %d, HarfBuzz %d" % (a, b, varied, shaped[i]))
 
@@ -443,7 +489,16 @@ def starter(ng, axes):
     return fb
 
 
-def save(fb):
+def save(fb, rng, axes, part=0.33):
+    """The font's bytes; one in three has an avar 2.0, whose store moves its axes."""
+    from fontTools.ttLib.tables.DefaultTable import DefaultTable
+    while rng.random() < part:
+        avar, _ = avar2_diff.avar_of(rng, len(axes))
+        t = avar2_diff.Table(avar, len(axes), "rekha")
+        if t.store and avar[6:8] != b"\0\0" and any(d for i in range(len(axes)) for _, d in t.row(i)):
+            fb.font["avar"] = DefaultTable("avar")
+            fb.font["avar"].data = avar
+            break
     out = io.BytesIO()
     fb.setupOS2()
     fb.setupPost(keepGlyphNames=False)
@@ -530,10 +585,10 @@ def metric_font(rng):
             table.VOrgMap = None
         fb.font[tag] = newTable(tag)
         fb.font[tag].table = table
-    return save(fb), axes
+    return save(fb, rng, axes), axes
 
 
-def kern_font(rng):
+def kern_font(rng, part=0.33):
     """One or two `kern` lookups of one to three PairPos subtables, extensions some, over a store in GDEF."""
     from fontTools.otlLib import builder as ob
     from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -637,15 +692,17 @@ def kern_font(rng):
     gpos.ScriptList.ScriptRecord, gpos.ScriptList.ScriptCount = [srec], 1
     fb.font["GPOS"] = newTable("GPOS")
     fb.font["GPOS"].table = gpos
-    return save(fb), axes
+    return save(fb, rng, axes, part), axes
 
 
-def shape(font, axes, pairs):
-    """HarfBuzz's kern of each pair: how far it moves the first glyph's advance."""
+def shape(font, axes, pairs, coords=None):
+    """HarfBuzz's kern of each pair: how far it moves the first glyph's advance. Its coordinates go in `coords`."""
     import uharfbuzz as hb
     f, buf = hb.Font(hb.Face(font)), hb.Buffer()
     if axes:
         f.set_var_coords_design([v / 65536 for v in axes])
+        if coords is not None:
+            coords += f.get_var_coords_normalized()
     out = []
     for l, r in pairs:
         buf.reset()
@@ -782,9 +839,11 @@ def built_metrics():
           "%d mismatched" % (BUILT, len(jobs), n["glyphs"], n["another's metrics"], n["from gvar"], len(bad)))
     print("metrics: %d advance heights; %d right side bearings, %d by HVAR's map, %d by the outline"
           % (n["heights"], n["bearings"], n["by the map"], n["by the outline"]))
-    print("metrics: a unit off, %d advances whose ends FreeType rounds apart, %d next to a half in HarfBuzz and %d "
-          "bearings; %d below 0, %d faults of HarfBuzz"
-          % (n["two roundings"], n["halves HarfBuzz"], n["bearings a unit off"], n["below 0"], n["faults of HarfBuzz"]))
+    print("metrics: a unit off, %d advances whose ends FreeType rounds apart and %d bearings; %d below 0"
+          % (n["two roundings"], n["bearings a unit off"], n["below 0"]))
+    print("metrics: %d advances at HarfBuzz's coordinates, %d at the default there, %d faults of HarfBuzz; %d places "
+          "where FreeType's axes wrap"
+          % (n["coordinates HarfBuzz"], n["default in HarfBuzz"], n["faults of HarfBuzz"], n["wrapped"]))
     return not bad
 
 
@@ -804,11 +863,12 @@ def built_kerning():
         if got is None:
             say("rekha does not open it")
             continue
-        kerning(t, look, pairs, where, got[1], n, say, shape(t.data, where, pairs))
+        coords = []
+        kerning(t, look, pairs, where, got[1], n, say, shape(t.data, where, pairs, coords), coords)
     print("kerning: %d fonts at %d places, %d pairs, %d kerned, %d moved by the axes: %d mismatched"
           % (KERNED, len(jobs), n["pairs"], n["kerned"], n["moved"], len(bad)))
-    print("kerning: next to a half, %d pairs the other way in HarfBuzz and %d in fontTools"
-          % (n["halves HarfBuzz"], n["halves fontTools"]))
+    print("kerning: %d pairs at HarfBuzz's coordinates; next to a half, %d the other way in fontTools"
+          % (n["coordinates HarfBuzz"], n["halves fontTools"]))
     return not bad
 
 
@@ -816,7 +876,7 @@ def built_broken():
     rng, bad = random.Random(20261226), []
     n, jobs = collections.Counter(), []
     some = [(l, r) for l in range(1, 24, 2) for r in range(1, 24, 3)]
-    fonts = [kern_font(rng) for _ in range(60)]
+    fonts = [kern_font(rng, 0) for _ in range(60)]
     for i in range(BROKEN):
         font, axes = fonts[i % len(fonts)]
         jobs.append((break_it(rng, font), place(rng, axes), 24, some))
@@ -914,10 +974,12 @@ def directory(where):
             bad += wrong
     print("%d fonts at %d places, %d glyphs, %d of them with another's metrics, %d advances out of gvar: %d mismatched"
           % (len(paths), n["places"], n["glyphs"], n["another's metrics"], n["from gvar"], bad))
-    print("a unit off, %d advances whose ends FreeType rounds apart and %d next to a half in HarfBuzz; %d bearings; "
+    print("a unit off, %d advances whose ends FreeType rounds apart and %d at HarfBuzz's coordinates; %d bearings; "
           "%d faults of HarfBuzz; %d outlines past %d points"
-          % (n["two roundings"], n["halves HarfBuzz"], n["bearings a unit off"], n["faults of HarfBuzz"],
+          % (n["two roundings"], n["coordinates HarfBuzz"], n["bearings a unit off"], n["faults of HarfBuzz"],
              n["too many points"], POINTS))
+    print("FreeType wraps %d advances below 0, %d moved by 32768 or more, and the axes at %d places"
+          % (n["below 0"], n["past 32768"], n["wrapped"]))
     print("kerning: %d pairs, %d kerned, %d moved by the axes, %d the other way next to a half in fontTools"
           % (k["pairs"], k["kerned"], k["moved"], k["halves fontTools"]))
     return paths and not bad

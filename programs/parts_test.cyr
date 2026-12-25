@@ -88,7 +88,7 @@ var g_item = 0;
 var g_scal = 0;                        # the store's region scalars, a count before them
 fn delta_at(end, outer, inner): i64 {
     if (g_scal == 0) { g_scal = alloc((REKHA_VAR_MAXREGION + 2) * 8); }
-    rekha_ivs_scalars(g_font, 0, end, g_scal);
+    rekha_ivs_scalars(g_font, load64(g_font + 312), 0, end, g_scal);
     return rekha_ivs_delta(g_buf, 0, end, outer, inner, g_scal, g_out);
 }
 fn at_store(end): i64 { return delta_at(end, 0, g_item); }
@@ -638,7 +638,8 @@ fn t_small(): i64 {
     memcpy(g_buf + 100, g_buf, g_len);
     store64(g_font + 432, 100);
     store64(g_font + 440, 100 + g_len);
-    check(rekha_var_build_scalars(g_font), 1);             # what setting an axis does
+    check(rekha_var_arm(g_font), 1);                       # what setting an axis does
+    check(rekha_var_moved(g_font), 1);
     check(rekha_mvar_delta(g_font, 0x76617363), 0 - 100);
     check(rekha_mvar_delta(g_font, 0x76617364), 0);
     p16(100 + 10, 11); check(rekha_mvar_delta(g_font, 0x76617363), 0);     # a store inside the header
@@ -662,7 +663,8 @@ fn t_small(): i64 {
     gasp_is(8, 10); gasp_is(9, 7); gasp_is(20, 7); gasp_is(21, 15); gasp_is(65535, 15);
     store64(g_font + 432, 100);
     store64(g_font + 440, 100 + g_len - 16);
-    check(rekha_var_build_scalars(g_font), 1);             # what setting an axis does
+    check(rekha_var_arm(g_font), 1);                       # what setting an axis does
+    check(rekha_var_moved(g_font), 1);
     gasp_is(8, 10); gasp_is(12, 10); gasp_is(13, 7); gasp_is(14, 7); gasp_is(15, 15);
     gasp_is(20, 15); gasp_is(65535, 15);
     p16(100 + 36 + 30, 0 - 9);                              # 8 - 9 is 65535, the field being a u16
@@ -742,10 +744,10 @@ fn main(): i64 {
     memset(g_font, 0, 1024);
     store64(g_font, g_buf);
     # one axis, all the way on
-    var coord = alloc(8);
-    store64(coord, 65536);
     store64(g_font + 280, 1);
-    store64(g_font + 312, coord);
+    check(rekha_var_arm(g_font), 1);
+    store64(load64(g_font + 312), 65536);
+    check(rekha_var_moved(g_font), 1);
     t_store();
     t_map();
     t_packed();

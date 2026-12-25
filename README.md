@@ -1,6 +1,6 @@
 # rekha
 
-Version: 1.3.0
+Version: 1.3.1
 
 **rekha** (रेखा — Sanskrit/Hindi: *line / outline / contour / stroke*) is
 a pure-Cyrius vector/outline font subsystem for AGNOS. It parses
@@ -80,8 +80,9 @@ weights the deltas.
 `_default` / `_max` / `_name_id`, and since 0.6.3 the **named instances** a font ships —
 `rekha_var_instance_count` / `_name_id` / `_coord` and **`rekha_var_set_instance`**, the one call
 that turns "Bold Condensed" from a menu entry into a drawn font. `STAT` says how a family orders
-and names those styles; rekha reads it and leaves the naming policy to the consumer. `avar` segment
-maps apply, **version 1 and 2** (0.5.0).
+and names those styles; rekha reads it and leaves the naming policy to the consumer. `avar` applies whole:
+the segment maps of **versions 1 and 2** (0.5.0), and 2.0's variation store (1.3.1), by which one axis moves
+others — in Amstelvar, weight, width and optical size drive 80 hidden ones. Up to 256 axes, from 64.
 ⛔ The axis API is deliberately coarse: `rekha_var_set_axis` normalizes, runs `avar` and rebuilds
 every region scalar, so it is a set-the-axes-then-draw call and not a per-glyph one.
 ⚠ **Advances and the intended metrics vary too**: `rekha_advance_width` reads HVAR (0.6.0), and
@@ -89,8 +90,6 @@ every `OS/2` field MVAR has a tag for takes its delta (0.6.1). With no axis set 
 and a compare.
 ⛔ `hhea`'s ascender, descender and lineGap do **not** vary — MVAR has no tag for them, only for
 its caret fields. 0.6.0 had this wrong; see CHANGELOG 0.6.1.
-⛔ `avar` 2.0's variation store is not applied — only its segment maps. It needs the
-`DeltaSetIndexMap` reader 0.6.0 added for HVAR, wired to `avar`, which is roadmap work.
 ⚠ A TrueType variable font with `gvar` and no HVAR varies its advances through `gvar`'s four
 **phantom points**. `rekha_advance_width`, one table lookup measured at 47 ns, does not read them;
 `rekha_advance_width_resolved` and `rekha_advance_height_resolved` do (1.3.0).
@@ -277,8 +276,8 @@ call lands in a minor, a fix measured against the font or FreeType in a patch):
 | ~~**1.2.5 — `kern` format 2**~~ | **Shipped.** The class-based kerning table, skipped before, is read in Microsoft's form and Apple's: 0 pairs differ from HarfBuzz over 800 sound tables and a real font, and over 2,400 broken ones rekha answers HarfBuzz's number or nothing. FreeType and fontTools read none. No installed font of 2,165 carries one. No surface change. It closes the 1.2.x line. |
 | ~~**1.2.6 — the second P(-1) audit**~~ | **Shipped.** The whole library, reviewed twice: 87 findings, 5 of them HIGH, each fixed with a test, corrected in the docs or recorded. ⚠ **A variable `glyf` font between its masters moves**, by 1 to 4 units, to where FreeType draws it; nothing else does over 2,184 installed faces and 314 web fonts. A sound WOFF2 is no longer refused for a short `loca`, and hostile fonts that took 14 to 34 s to open or hint take a fraction of a second. The pinned corpus is 32 fonts, variable ones among them. No surface change. |
 | ~~**1.3.0 — metrics as drawn, and kerning along the axes**~~ | **Shipped.** Four calls beside the frozen ones, none of whose answers moves: the advance width and height a glyph is drawn with (`USE_MY_METRICS`, `gvar`'s phantom points), its right side bearing by HVAR's map, and kerning at the current axis setting through GDEF's variation store. 0 mismatched against FreeType, HarfBuzz and fontTools over 700 built fonts, 1,500 broken ones, the pinned ones and 112 installed. The handle grew 848 → 864 bytes. |
-| ▶ **1.3.1 — `avar` 2.0's variation store** | An `avar` 2.0 font's coordinates are normalised by its segment maps alone today; the store that finishes the mapping is read. A patch. |
-| **1.4.x — the web containers, completed** | `_why` twins for the container opens, the metadata and private blocks, one inflate per WOFF2 collection (1.4.0); the 1.3 – 1.4 closeout P(-1) (1.4.1). |
+| ~~**1.3.1 — `avar` 2.0's variation store**~~ | **Shipped.** ⚠ **A font with an `avar` 2.0 draws the instance it is asked for**: through 1.3.0 Roboto Delta's Bold and Black were its Regular, to the unit. Its store moves the axes the segment maps leave, and a font may have 256 axes, from 64. 0 mismatched against FreeType, HarfBuzz and fontTools over 800 built fonts, 3,000 broken ones and 13 published. No other font's answer moves, and no surface change. It closes the 1.3.x line. |
+| ▶ **1.4.x — the web containers, completed** | `_why` twins for the container opens, the metadata and private blocks, one inflate per WOFF2 collection (1.4.0); the 1.3 – 1.4 closeout P(-1) (1.4.1). |
 | **1.5.x – 1.9.x — opens on request** | Each waits for a consumer or a decision and keeps its number: opt-in FreeType fallbacks, settable `GETINFO` and an `hdmx` advance (1.5.x), the default face as an `[embed]` profile (1.6), `COLR` v0 + `CPAL` (1.7), consumer-shaped readers (1.8), CFF hinting and `COLR` v1 (1.9). |
 
 ⛔ **Out of scope, committed:** text shaping and layout (GSUB, GPOS beyond pair kerning, BiDi,

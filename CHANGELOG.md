@@ -5,6 +5,84 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-24 — `avar` 2.0's variation store
+
+A font with an `avar` table of version 2.0 is drawn at the instance it is asked for. rekha applied only that table's
+segment maps, which in such a font often do nothing: its variation store moves the axes. **Roboto Delta and Amstelvar
+drew their Regular at weight 700 and at 1000**, to the unit. No surface change: `docs/api/surface.txt` is byte-identical
+to 1.3.0's.
+
+⚠ **What moves for a consumer:** those fonts, and fonts of 65 to 256 axes. None of 2,184 installed faces has such a
+table.
+
+| at weight 700 | outlines that move | furthest | advances that move |
+|---|---:|---:|---:|
+| Roboto Delta (2,048 units an em) | 1,039 of 1,053 | 518 | 920 |
+| Amstelvar (2,000 units an em), 92 axes | 1,030 of 1,049 | 551 | 882 |
+
+### Fixed
+
+- **`avar` 2.0's variation store is applied**, through the table's index map: each axis moves by a delta that depends on
+  where the segment maps put the others. Outlines, advances, metrics, kerning along the axes and the hinting programs
+  all follow it, and `rekha_var_coord` answers where an axis ends up. ⚠ Setting one axis may therefore move another.
+- **A font may have 256 axes**, from 64. The two Amstelvar faces have 90 and 92, and answered no axes at all.
+- An `avar` 2.0 with no segment maps is read, as the format allows.
+
+A store or an index map that is broken is not read, and the segment maps stand. What it all means for a caller is in
+[variations](docs/api/variations.md).
+
+### Measured
+
+By the new `scripts/avar2_diff.py`, against FreeType 2.14.3, HarfBuzz 15.0.0 and fontTools 4.69.1: every coordinate at
+every place, each library held to the exact number its own arithmetic gives.
+
+| fonts | | coordinates | moved by the store | mismatched |
+|---|---:|---:|---:|---:|
+| built for it, 1 to 12 axes, and 20 of 64 to 256 | 800 | 29,022 | 7,298 | **0** |
+| built, with bytes of the table changed | 3,000 | 15,040 | 901 | **0** |
+| published ones: Amstelvar, Roboto Delta, the libraries' own tests | 13 | 6,938 | 3,121 | **0** |
+
+⚠ What it counts and does not call a mismatch:
+
+- **FreeType wraps a delta of 2.0 or more**, at 227 of the built coordinates and 5 of the published: a subset of
+  Amstelvar with every axis at its maximum comes out with GRAD at -0.92. HarfBuzz and fontTools agree with rekha.
+- FreeType drops a 2.0 table without segment maps. HarfBuzz rounds to 1/16,384, where rekha and FreeType keep 1/65,536,
+  and takes a region that goes across 0, or is out of order, to be off where its axis is at 0; the format says such an
+  axis has no say.
+- fontTools leaves an axis past the end of the index map where it was; the format, FreeType and HarfBuzz take the last
+  entry.
+- On a broken table the three part ways, each as its source says; rekha's rule is in the roadmap's divergences.
+
+| instructions | 1.3.0 | 1.3.1 |
+|---|---:|---:|
+| a glyph or an advance of DejaVu Sans or Nunito, at the default or along the axes | | the same, or up to 3% fewer |
+| Nunito: move an axis, ask where it is | 4,014 | 4,314 |
+| Roboto Delta: the same | 4,224 | 118,415 |
+| Amstelvar, 92 axes: the same | no axes | 419,534 |
+
+The store is worked out once for however many axes are set, by whatever is asked first after them.
+
+Setting an axis takes 8 bytes for each region of the store and 8 more for each axis, on such a font alone. The
+coordinates of every other font take 40 bytes and 8 an axis, where they took 512.
+
+### Tests and gates
+
+- `programs/avar_test.cyr` (1,158 checks): moves, segment maps, index maps, every refusal, call orders, what is
+  allocated, up to 257 axes, and every byte of the table changed in turn.
+- `mutate_test` and `cut_test` carry an `avar` 2.0 in their phantom-point seed, and `cff2_test` one before a CFF2.
+- **The pinned corpus is 34 fonts**: Amstelvar and Roboto Delta join it. The comparison is two checks of
+  `scripts/ci-differentials.sh`, `avar2` and `corpus-avar2`, held to exact totals.
+- `resolved_diff.py` no longer lets HarfBuzz's advance or kern be a unit off near a half: it must be the number at
+  HarfBuzz's own coordinates. One in three of its built fonts has an `avar` 2.0, and every second place is asked
+  about backwards, so that each kind of question comes first somewhere.
+- Both it and `outline_diff.py` count what FreeType's 16 and 32 bits wrap, and compare at the right place beside it.
+- **Three independent reviews**, of the change, of its tests and of the repairs. What they found was closed before
+  release: a write to address -8, on a CFF2 face whose only store is broken; a segment map's
+  place held to 1.0 before the delta instead of after it; and readers that no suite asked first after a move. The third
+  found nothing wrong in the library and four gaps in the tests, two of them over bounds from 1.1.2.
+- Each fault they planted is now caught by a suite or a comparison, except where it changes no answer.
+- 540,000 generated fonts and 15,200 mutants of 19 variable ones were read against an unmapped page: no fault.
+
 ## [1.3.0] - 2026-12-24 — metrics as drawn, and kerning along the axes
 
 Four new calls beside the frozen ones: a glyph's advances and right side bearing as it is drawn, and a variable font's

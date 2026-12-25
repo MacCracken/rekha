@@ -2187,7 +2187,8 @@ fn rekha_hint_op_deltac(ctx, op): i64 {
 # GETVARIATION 0x91 — the current normalized axis coordinates, one F2Dot14 per axis, first axis
 # deepest (ref2143/ttinterp.c:6609-6638). ⚠ rekha's own coordinates are 16.16 (src/var.cyr) and
 # FreeType's conversion is a plain arithmetic shift by two — TRUNCATED toward minus infinity, not
-# rounded — so a font asking this is asked what `rekha_var_set_axis` was last told, shifted.
+# rounded — so a font asking this is told what `rekha_var_coord` answers, shifted: under an avar 2.0's store not
+# only what `rekha_var_set_axis` was last told, for one axis moves another (1.3.1).
 # ⛔ ONLY ON A FACE WHOSE AXES ARE LIVE. FreeType routes 0x91 and 0x92 to these bodies only when
 # the face's blend is active and otherwise to Ins_UNKNOWN — a font-defined IDEF for the opcode,
 # else the Invalid_Opcode error (ref2143/ttinterp.c:7306-7324; the comment there names a
