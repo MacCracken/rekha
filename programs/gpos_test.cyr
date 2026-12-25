@@ -37,7 +37,7 @@ fn check(got, want): i64 {
 }
 
 var FB = 0;
-var FB_CAP = 32768;
+var FB_CAP = 65536;
 var NG = 64;
 
 fn pu16(off, v): i64 {
@@ -592,6 +592,21 @@ fn t_multi(): i64 {
     o_twosub = 1;
     check(openf() != 0, 1);
     expect(1);
+    # ⛔ ...and a class subtable whose value records are EMPTY still matches: the pair is exempt, and the second
+    # subtable's 2x is not for it (1.2.6; HarfBuzz's rule, and what its subsetter leaves of an exception)
+    opts_reset();
+    o_twosub = 1;
+    o_fmt = 2;
+    check(openf() != 0, 1);
+    expect(1);
+    var lk = g_gpos + rekha_rd_u16(FB, g_gpos + 8);
+    lk = lk + rekha_rd_u16(FB, lk + 2);
+    var first = lk + rekha_rd_u16(FB, lk + 6);
+    check(rekha_rd_u16(FB, first + 4), 4);
+    pu16(first + 4, 0);
+    g_f = rekha_font_open(FB, g_flen);
+    expect(0);
+    check(rekha_gpos_kern_pair(g_f, 5, 2), 0);
     # ⛔ TWO `kern` FEATURES AIMED AT ONE LOOKUP APPLY IT ONCE. Two scripts normally carry two
     # FeatureRecords pointing at the same lookups, and not deduplicating doubles every kern.
     opts_reset();
@@ -748,6 +763,64 @@ fn t_refuse(): i64 {
     return 0;
 }
 
+# ── H2) an offset of 0 names nothing (1.2.6) ─────────────────────────
+# The words of `s` (four hex digits each) at `at` in the GPOS table, and the face opened again.
+fn words(at, s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var v = 0;
+        var k = 0;
+        while (k < 4) {
+            var ch = load8(s + i + k) - 48;
+            if (ch > 9) { ch = ch - 7; }
+            v = v * 16 + ch;
+            k = k + 1;
+        }
+        pu16(g_gpos + at + i / 2, v);
+        i = i + 4;
+    }
+    g_f = rekha_font_open(FB, g_flen);
+    return 0;
+}
+
+fn t_null(): i64 {
+    g_group = "H2 NULL offsets";
+    # ⛔ a NULL lookup beside a sound one: [2, 0, 6] is the header of a PairPos lookup of six subtables, and the
+    # sound lookup's flag, 14, the offset of the second of them, its own table. The pair kerned twice
+    opts_reset();
+    o_twolook = 1;
+    check(openf() != 0, 1);
+    var ll = rekha_rd_u16(FB, g_gpos + 8);
+    check(rekha_rd_u16(FB, g_gpos + ll + 2), 6);
+    check(rekha_rd_u16(FB, g_gpos + ll + 12), 8);
+    words(ll, "0002" + "0000" + "0006" + "0002" + "000E");
+    expect(1);
+    # ⛔ a NULL feature beside a sound one: the FeatureList read as a Feature names 27,493 lookups ("ke"), past the
+    # ceiling of 4,096, and the font lost its kerning, in a table long enough to hold them
+    opts_reset();
+    o_dupfeat = 1;
+    check(openf() != 0, 1);
+    var fl = rekha_rd_u16(FB, g_gpos + 6);
+    var d = 12;
+    while (rekha_rd_u32(FB, d) != REKHA_TAG_GPOS) { d = d + 16; }
+    pu32(d + 12, 56000);
+    g_flen = g_gpos + 56000;
+    check(g_flen <= FB_CAP, 1);
+    words(fl + 6, "0000");
+    expect(1);
+    # ⛔ a NULL subtable: the lookup's own header read as a class PairPos. The coverage is where the flag, 0x0014,
+    # says, the first value an XAdvance because there are four subtables, and the classes and one value of -40
+    # follow. HarfBuzz answers 0 for the pair
+    opts_reset();
+    check(openf() != 0, 1);
+    ll = rekha_rd_u16(FB, g_gpos + 8);
+    memset(FB + g_gpos + ll, 0, 80);
+    words(ll, "0001" + "0004" + "0002" + "0014" + "0004" + "0000" + "001A" + "001A" + "0001" + "0001" + "FFD8"
+      + "0000" + "0001" + "0001" + "0001" + "0002" + "0000" + "0000");
+    check(rekha_gpos_kern_pair(g_f, 1, 2), 0);
+    return check(rekha_gpos_kern_pair(g_f, 1, 9), 0);
+}
+
 # ── I) every byte of GPOS, flipped ──────────────────────────
 fn t_guard(): i64 {
     g_group = "I guard";
@@ -802,6 +875,7 @@ fn main(): i64 {
     t_ceilings();
     t_source();
     t_refuse();
+    t_null();
     t_guard();
     if (g_fails == 0) {
         var ok = "gpos_test: PASS (both PairPos formats, coverage, classdefs, extension, dedup; ";
@@ -809,6 +883,7 @@ fn main(): i64 {
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

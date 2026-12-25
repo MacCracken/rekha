@@ -20,8 +20,10 @@
 # negative or past the extent.
 # ⛔ WORK. One glyph decode is bounded whatever the font says: 65,536 interpreted operators and
 # numbers per pass, subroutine nesting 10, an argument stack of 48 in CFF and 513 in CFF2 (each
-# format's own ceiling — see REKHA_CFF2_MAXSTACK), REKHA_COMPOSITE_MAXP points (the glyf ceiling) —
-# past any of them the glyph is EMPTY — and the load budget rekha_load_glyph carries.
+# format's own ceiling — see REKHA_CFF2_MAXSTACK), REKHA_COMPOSITE_MAXP points (the glyf ceiling),
+# and DICTs of 65,536 bytes, since a CID or CFF2 glyph walks its Font DICT and Private DICT — past any of
+# them the glyph is EMPTY (but a CFF glyph whose Private DICT is past it and which calls no subroutine of its
+# own needs nothing from it, and draws) — and the load budget rekha_load_glyph carries.
 #
 # DECODE CONTRACT (what programs/cff_test.cyr and the reference differential pin):
 #   - coordinates accumulate in 16.16 in CHARSTRING units, go through the FontMatrix folded with
@@ -41,10 +43,16 @@
 #     font's charset (0.4.7), the predefined Expert ones included (1.2.4). EMPTY when either code is
 #     unassigned, either SID is not in the charset, the font is CID-keyed, a component is this same
 #     glyph, or a component is itself a seac;
-#   - EMPTY (not partial) for: the deprecated arithmetic / storage operators, an operator with too few
-#     arguments, a lineto or curveto before any moveto, a charstring that ends without endchar, and
-#     any bound above — and, since 1.1.2 (FreeType refuses each): an endchar with a count other than
-#     0 or seac's 4 after the width; more than 96 stems at a hintmask, a cntrmask or the first moveto
+#   - the arithmetic, storage and conditional operators compute as FreeType's do (1.2.6; a CFF has them,
+#     a CFF2 does not), `random` excepted: it is refused, since no two readers would draw one glyph;
+#   - an operator the dialect does not define is IGNORED and clears the stack (1.2.6: the CFF2 chapter's
+#     rule, and what HarfBuzz, fontTools and FreeType do, but that FreeType leaves the stack after 12 16 and
+#     12 17, Type 1's `callothersubr` and `pop`) — `dotsection`, a reserved code, and in a CFF2 `endchar`, a
+#     `return` outside a subroutine and the arithmetic. So is a lineto or curveto with no operands at all;
+#   - EMPTY (not partial) for: an operator with too few arguments, a lineto or curveto before any
+#     moveto, a CFF charstring that ends without endchar, and any bound above — and, since 1.1.2
+#     (FreeType refuses each): an endchar with two, three or more than four operands after the width
+#     (one is ignored, as FreeType ignores it: 1.2.6); more than 96 stems at a hintmask, a cntrmask or the first moveto
 #     (Type 2's ceiling); a hintmask that brings stems of its own after the mask is in force (FreeType
 #     reads no mask bytes there — rekha refuses rather than run them); and an INTEGER operand — a
 #     subroutine number, vsindex, blend's count, seac's codes — encoded as a 255-form 16.16 or made
@@ -56,6 +64,7 @@
 # (a subroutine's caller would otherwise go on drawing).
 
 var REKHA_CFF_MAXOPS    = 65536;
+var REKHA_CFF_MAXDICT   = 65536;
 var REKHA_CFF_MAXDEPTH  = 10;
 var REKHA_CFF_MAXSTACK  = 48;
 # ⛔ CFF2 IS 513, NOT 48, AND THE DIFFERENCE IS NOT COSMETIC. A `blend` of `nb` values over `k`
@@ -152,6 +161,9 @@ fn rekha_cff_obj(buf, at, end, i, out): i64 {
 # FreeType the FIRST operand of the LAST, so such a DICT decoded to different glyphs in each, and
 # ADR 0002 does not pick between two readings of a malformed font. The 405 OpenType CFF faces of
 # the dev host carry none (all resolve, every glyph unchanged — CHANGELOG 1.1.2).
+# ⛔ And -1 for a DICT past REKHA_CFF_MAXDICT, unread (1.2.6). A Private DICT's size is the font's word,
+# and every glyph of a CID or CFF2 face walks its own again: a 16 MB file whose Private DICT spanned it
+# took 0.38 s a glyph. The longest of 410 installed CFF faces is 93 bytes.
 # `maxop` is the highest byte that counts as an OPERATOR. ⛔ It is 21 in CFF, where 22..27 are
 # reserved and a DICT holding one is malformed — the scan stops. CFF2 puts real operators up there:
 # `vstore` is 24 in the Top DICT, and `vsindex` (22) and `blend` (23) live in a Private DICT. Reading
@@ -163,6 +175,7 @@ fn rekha_cff_dict_op_max(buf, a, b, op, out, maxop): i64 {
     store64(out, 0);
     store64(out + 8, 0);
     store64(out + 16, 0);
+    if (b - a > REKHA_CFF_MAXDICT) { return 0 - 1; }
     var n = 0;
     var last = 0;
     var prev = 0;
@@ -201,8 +214,7 @@ fn rekha_cff_dict_op_max(buf, a, b, op, out, maxop): i64 {
             } else {
                 if (b0 == 29) {
                     if (p + 5 > b) { return found; }
-                    v = rekha_rd_u32(buf, p + 1);
-                    if (v >= 0x80000000) { v = v - 0x100000000; }
+                    v = rekha_rd_i32(buf, p + 1);
                     p = p + 5;
                 } else {
                     if (b0 == 30) {
@@ -267,13 +279,12 @@ fn rekha_cff_dict_op(buf, a, b, op, out): i64 {
 # ⚠ Precision is why it is stored this way. 0.001 in 16.16 is 65.536, which rounds to 66 — a 0.7%
 # error before a single point is placed. 0.001 x 1000 is 1.0, exact.
 # ⛔ REFUSED rather than approximated: a scale past +-64, a translation past +-16384 em, a real
-# rekha cannot represent, a FontMatrix with an arity other than six, and (below) a CID font whose
-# FDArray carries one of its own. Every refusal loses the CFF table, so the glyphs come back EMPTY
+# rekha cannot represent, a FontMatrix with an arity other than six or written twice, and (below) a CID
+# font whose Font DICTs do not all come to one matrix. Every refusal loses the CFF table, so the glyphs come back EMPTY
 # — which is the point: through 0.5.0 a FontMatrix rekha did not read rendered at the WRONG SCALE
 # with no diagnostic at all.
 var REKHA_CFF_MTX_MAXSCALE = 4194304;      # 64.0 in 16.16
 var REKHA_CFF_MTX_MAXMOVE  = 1073741824;   # 16384.0 in 16.16
-var REKHA_CFF_MTX_DEFAULT  = 1000;         # the CFF default FontMatrix is 0.001 = 1 / 1000
 
 # round(sign x m x 10^dexp x upem x 65536) into `out`. Returns 1, or 0 when it does not fit — which
 # is not an error here: most DICT operands are offsets, and only the six that end up in a
@@ -340,7 +351,7 @@ fn rekha_cff_mtx_operand(buf, p, b, upem, out): i64 {
                             ev = ev * 10 + nib;
                             if (ev > 999) { return 0; }
                         } else {
-                            if (m <= 100000000) {
+                            if (m < 100000000) {
                                 m = m * 10 + nib;
                                 if (dot != 0) { k = k + 1; }
                             } else {
@@ -394,8 +405,7 @@ fn rekha_cff_mtx_operand(buf, p, b, upem, out): i64 {
     } else {
         if (b0 == 29) {
             if (p + 5 > b) { return 0; }
-            iv = rekha_rd_u32(buf, p + 1);
-            if (iv >= 0x80000000) { iv = iv - 0x100000000; }
+            iv = rekha_rd_i32(buf, p + 1);
             p = p + 5;
         } else {
             if (b0 >= 32 && b0 <= 246) {
@@ -430,8 +440,8 @@ fn rekha_cff_mtx_operand(buf, p, b, upem, out): i64 {
 }
 
 # The six entries of `a..b`'s FontMatrix, each x upem x 65536, into out[0..5].
-# Returns 1 when it is there and usable, 0 when ABSENT (the caller applies the 0.001 default), and
-# -1 when it is there and rekha will not use it.
+# Returns 1 when it is there and usable, 0 when ABSENT, and -1 when it is there and rekha will not use it,
+# which since 1.2.6 a second one is, as for every other DICT operator (rekha_cff_dict_op_max).
 fn rekha_cff_matrix(buf, a, b, upem, maxop, out): i64 {
     var q: i64[12];
     var i = 0;
@@ -440,6 +450,7 @@ fn rekha_cff_matrix(buf, a, b, upem, maxop, out): i64 {
         i = i + 1;
     }
     var n = 0;
+    var found = 0;
     var p = a;
     while (p < b) {
         var b0 = load8(buf + p);
@@ -447,12 +458,12 @@ fn rekha_cff_matrix(buf, a, b, upem, maxop, out): i64 {
             var o = b0;
             p = p + 1;
             if (b0 == 12) {
-                if (p >= b) { return 0; }
+                if (p >= b) { return found; }
                 o = 1200 + load8(buf + p);
                 p = p + 1;
             }
             if (o == 1207) {
-                if (n != 6) { return 0 - 1; }
+                if (n != 6 || found != 0) { return 0 - 1; }
                 var j = 0;
                 while (j < 6) {
                     if (load64(&q + j * 16 + 8) == 0) { return 0 - 1; }
@@ -463,7 +474,7 @@ fn rekha_cff_matrix(buf, a, b, upem, maxop, out): i64 {
                     store64(out + j * 8, vj);
                     j = j + 1;
                 }
-                return 1;
+                found = 1;
             }
             n = 0;
         } else {
@@ -485,7 +496,7 @@ fn rekha_cff_matrix(buf, a, b, upem, maxop, out): i64 {
             n = n + 1;
         }
     }
-    return 0;
+    return found;
 }
 
 # Fill the font's +360.. matrix block from a Top DICT. Returns 1, or 0 when the font must be
@@ -498,32 +509,111 @@ fn rekha_cff_matrix_store(f, buf, ta, tb, maxop): i64 {
     var m: i64[6];
     var r = rekha_cff_matrix(buf, ta, tb, upem, maxop, &m);
     if (r < 0) { return 0; }
-    if (r == 0) {
-        # ⛔ ABSENT MEANS 0.001, NOT "the same units as head". That is the CFF default and what
-        # FreeType derives its upem from. The two agree exactly when unitsPerEm is 1000, which is
-        # what an OpenType CFF face carries; they disagree only on a face that is already
-        # self-contradictory, and rekha follows the spec there rather than the file's own head.
-        var d = (upem * 65536 + REKHA_CFF_MTX_DEFAULT / 2) / REKHA_CFF_MTX_DEFAULT;
-        store64(&m, d);
-        store64(&m + 8, 0);
-        store64(&m + 16, 0);
-        store64(&m + 24, d);
-        store64(&m + 32, 0);
-        store64(&m + 40, 0);
-    }
-    var on = 0;
-    if (load64(&m) != 65536) { on = 1; }
-    if (load64(&m + 24) != 65536) { on = 1; }
-    if (load64(&m + 8) != 0) { on = 1; }
-    if (load64(&m + 16) != 0) { on = 1; }
-    if (load64(&m + 32) != 0) { on = 1; }
-    if (load64(&m + 40) != 0) { on = 1; }
-    store64(f + 360, on);
+    # ⛔ ABSENT MEANS head's OWN UNITS (1.2.6), as FreeType, HarfBuzz and fontTools draw such a face:
+    # FreeType takes the CFF default of 0.001 only for a bare CFF file (cffobjs.c, "pure_cff ? 1000 :
+    # face->root.units_per_EM"). Through 1.2.5 rekha took it here too, so a face of 2048 units to the em
+    # with no FontMatrix — the spec requires one — drew at 2.048 times the size its advances said.
+    if (r == 0) { rekha_cff_mtx_ident(&m); }
+    rekha_cff_matrix_keep(f, &m);
+    return 1;
+}
+
+# The identity, as the matrix block holds it, into m[0..5].
+fn rekha_cff_mtx_ident(m): i64 {
     var i = 0;
     while (i < 6) {
-        store64(f + 368 + i * 8, load64(&m + i * 8));
+        store64(m + i * 8, 0);
         i = i + 1;
     }
+    store64(m, 65536);
+    store64(m + 24, 65536);
+    return 0;
+}
+
+# 1 when the six entries at `m` and at `k` are the same.
+fn rekha_cff_mtx_same(m, k): i64 {
+    var i = 0;
+    while (i < 6) {
+        if (load64(m + i * 8) != load64(k + i * 8)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Store `m` in the font's matrix block, "off" (+360 0) when it is the identity.
+fn rekha_cff_matrix_keep(f, m): i64 {
+    var id: i64[6];
+    rekha_cff_mtx_ident(&id);
+    store64(f + 360, 1 - rekha_cff_mtx_same(m, &id));
+    var i = 0;
+    while (i < 6) {
+        store64(f + 368 + i * 8, load64(m + i * 8));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The matrix of a CID-keyed font into the font's block: 1, or 0 when the font must be refused.
+# ⛔ A Font DICT may carry a FontMatrix of its own, and Adobe TN 5176 MULTIPLIES it with the Top DICT's.
+# Through 1.2.5 any such font was refused whole. It is read when the product takes no arithmetic, one of
+# the two absent or the identity [1 0 0 1 0 0], and when every Font DICT comes to the same matrix — a
+# product rounded twice, or a matrix chosen per glyph, would be a guess at a font nobody has shown us.
+fn rekha_cff_matrix_cid(f, buf, end, fdarray, ta, tb): i64 {
+    var upem = load64(f + 40);
+    store64(f + 360, 0);
+    if (upem <= 0) { return 1; }
+    var id: i64[6];
+    var top: i64[6];
+    var top1: i64[6];                                    # the same matrix, not folded with unitsPerEm
+    var one: i64[6];
+    var m: i64[6];
+    rekha_cff_mtx_ident(&id);
+    var d: i64[3];
+    var rt = rekha_cff_dict_op(buf, ta, tb, 1207, &d);
+    if (rt < 0) { return 0; }
+    var top_ok = 0;
+    var top_id = 0;
+    if (rt == 1) {
+        if (rekha_cff_matrix(buf, ta, tb, upem, 21, &top) == 1) { top_ok = 1; }
+        if (rekha_cff_matrix(buf, ta, tb, 1, 21, &top1) == 1) { top_id = rekha_cff_mtx_same(&top1, &id); }
+    }
+    var nfd = rekha_cff_index_count(buf, fdarray, end);
+    var i = 0;
+    while (i < nfd) {
+        var o: i64[2];
+        if (rekha_cff_obj(buf, fdarray, end, i, &o) == 0) { return 0; }
+        var a = load64(&o);
+        var b = a + load64(&o + 8);
+        var rs = rekha_cff_dict_op(buf, a, b, 1207, &d);
+        if (rs < 0) { return 0; }
+        var use_top = rt;                                # whose entries are the product
+        if (rs == 1) {
+            use_top = 0;
+            if (rt == 1 && top_id == 0) {
+                if (rekha_cff_matrix(buf, a, b, 1, 21, &one) != 1) { return 0; }
+                if (rekha_cff_mtx_same(&one, &id) == 0) { return 0; }
+                use_top = 1;
+            }
+        }
+        var k = &id;
+        if (use_top == 1) {
+            if (top_ok == 0) { return 0; }
+            k = &top;
+        } elif (rs == 1) {
+            if (rekha_cff_matrix(buf, a, b, upem, 21, &one) != 1) { return 0; }
+            k = &one;
+        }
+        if (i == 0) {
+            var j = 0;
+            while (j < 6) {
+                store64(&m + j * 8, load64(k + j * 8));
+                j = j + 1;
+            }
+        }
+        if (rekha_cff_mtx_same(&m, k) == 0) { return 0; }
+        i = i + 1;
+    }
+    rekha_cff_matrix_keep(f, &m);
     return 1;
 }
 
@@ -631,19 +721,6 @@ fn rekha_cff_resolve(f): i64 {
         if (load64(&d + 8) < 0) { return 0; }
         fdarray = cff + load64(&d + 8);
         if (rekha_cff_index_count(buf, fdarray, end) <= 0) { return 0; }
-        # ⛔ A PER-FONT-DICT FontMatrix IS REFUSED, not ignored. Adobe TN 5176 has a CIDFont's
-        # Top DICT matrix and a Font DICT's MULTIPLY, so honouring only the Top one would render
-        # such a subfont at the wrong scale — the exact failure 0.5.1 exists to end. No surveyed
-        # face carries one; the day one does, rekha says so by drawing nothing.
-        var nfd = rekha_cff_index_count(buf, fdarray, end);
-        var fi = 0;
-        while (fi < nfd) {
-            var fo: i64[2];
-            if (rekha_cff_obj(buf, fdarray, end, fi, &fo) == 0) { return 0; }
-            var fa = load64(&fo);
-            if (rekha_cff_dict_op(buf, fa, fa + load64(&fo + 8), 1207, &d) != 0) { return 0; }
-            fi = fi + 1;
-        }
         if (rekha_cff_dict_op(buf, ta, tb, 1237, &d) != 1) { return 0; }
         if (load64(&d + 8) < 0) { return 0; }
         fdselect = cff + load64(&d + 8);
@@ -683,7 +760,11 @@ fn rekha_cff_resolve(f): i64 {
             }
         }
     }
-    if (rekha_cff_matrix_store(f, buf, ta, tb, 21) == 0) { return 0; }
+    if (fdarray != 0) {
+        if (rekha_cff_matrix_cid(f, buf, end, fdarray, ta, tb) == 0) { return 0; }
+    } else {
+        if (rekha_cff_matrix_store(f, buf, ta, tb, 21) == 0) { return 0; }
+    }
     store64(f + 240, charset);
     store64(f + 176, cs);
     store64(f + 184, gs);
@@ -788,7 +869,12 @@ var RC_STKF  = 296;   # pointer to u8[REKHA_CFF2_MAXSTACK]: 1 = that slot holds 
 var RC_HMASK = 304;   # 1 once the hint mask is in force: the first hintmask, or the first moveto
 var RC_CAPNP = 312;   # the count pass's point cap and contour count, which the fill pass may not
 var RC_CAPNC = 320;   #   pass: the block was sized from them
-var RC_SLOTS = 41;
+var RC_TPUT  = 328;   # which of the transient array's 32 entries `put` has written, a bit each (1.2.6)
+var RC_SLOTS = 42;
+# The transient array itself follows the operands and their flags in rekha_cff_load's block. An entry is
+# read only once its bit is set, so nothing clears the array per glyph.
+var REKHA_CFF_TRANS_AT = 4624;    # 578 slots x 8
+var REKHA_CFF_NTRANS   = 32;
 # Type 2's hint ceiling (TN 5177 Appendix B; FreeType's CF2_MAX_HINTS): h + v stems together.
 var REKHA_CFF_MAXHINTS = 96;
 
@@ -1053,15 +1139,17 @@ fn rekha_cff_op(s, op, depth): i64 {
         # width + seac, and the width is dropped so the four below are the seac's own.
         # ⚠ rekha_cff_width returns early once a width has already been consumed, so a 5-argument
         # endchar AFTER another stack-clearing operator keeps five and is not read as a seac.
-        # ⛔ CFF2 has no `endchar`: a charstring ends when its bytes do. The operator is not merely
-        # unused there, it is not in the dialect, so meeting one is a broken charstring.
-        if (load64(s + RC_V2) != 0) { store64(s + RC_BAD, 1); return 0 - 1; }
+        # ⛔ CFF2 has no `endchar`: a charstring ends when its bytes do. The operator is not in the
+        # dialect, so one left by a converter is ignored like any other the dialect lacks, and what
+        # follows it is drawn (FreeType, fontTools). Through 1.2.5 it emptied the glyph.
+        if (load64(s + RC_V2) != 0) { return rekha_cff_ignore(s); }
         if (sp == 1 || sp == 5) { rekha_cff_width(s, 1); } else { rekha_cff_width(s, 0); }
         # ⛔ NOTHING, OR seac's FOUR. Through 1.1.1 any other count closed the glyph as a plain
         # endchar; FreeType takes seac's path for more than one operand and pops the top four, so
-        # two or three underflow and refuse there (psintrp.c:2513-2534) (1.1.2 audit).
+        # two or three underflow and refuse there (psintrp.c:2513-2534) (1.1.2 audit). ONE left over
+        # is neither, and is ignored there and here (1.2.6).
         var esp = load64(s + RC_SP);
-        if (esp != 0 && esp != 4) { store64(s + RC_BAD, 1); return 0 - 1; }
+        if (esp > 1 && esp != 4) { store64(s + RC_BAD, 1); return 0 - 1; }
         if (esp == 4) {
             # seac's codes are INTEGERS (cf2_stack_popInt): a 255-form one is refused, not floored
             if (rekha_cff_fixed(s, 2) != 0 || rekha_cff_fixed(s, 3) != 0) {
@@ -1108,12 +1196,16 @@ fn rekha_cff_op(s, op, depth): i64 {
         }
         return 0;
     }
-    if (op == 11) { return 0 - 2; }                 # return
+    if (op == 11) {                                 # return
+        # a CFF2 has none either: one inside a subroutine still ends it, one outside is ignored
+        if (depth == 0 && load64(s + RC_V2) != 0) { return rekha_cff_ignore(s); }
+        return 0 - 2;
+    }
 
     # ── the two CFF2 operators. Both sit ABOVE the "drawing before a moveto" test below, because a
     # blend builds the arguments an rmoveto is about to take and so legitimately runs before one.
     if (op == 15) {                                 # vsindex
-        if (load64(s + RC_V2) == 0) { store64(s + RC_BAD, 1); return 0 - 1; }
+        if (load64(s + RC_V2) == 0) { return rekha_cff_ignore(s); }
         # ⛔ The spec makes this a MUST twice over: vsindex "must precede all blend operators" and
         # may appear "only once". One flag covers both — a blend clears it too.
         if (load64(s + RC_VSOK) == 0) { store64(s + RC_BAD, 1); return 0 - 1; }
@@ -1129,7 +1221,7 @@ fn rekha_cff_op(s, op, depth): i64 {
         return 0;
     }
     if (op == 16) {                                 # blend
-        if (load64(s + RC_V2) == 0) { store64(s + RC_BAD, 1); return 0 - 1; }
+        if (load64(s + RC_V2) == 0) { return rekha_cff_ignore(s); }
         if (sp < 1) { store64(s + RC_BAD, 1); return 0 - 1; }
         if (rekha_cff_fixed(s, sp - 1) != 0) { store64(s + RC_BAD, 1); return 0 - 1; }   # an INTEGER
         var nb = sd_asr(rekha_cff_arg(s, sp - 1), 16);
@@ -1146,12 +1238,17 @@ fn rekha_cff_op(s, op, depth): i64 {
         # vector builds (1, 0, 0, ...), a set one runs the tents (cff_blend_build_vector, cffload.c).
         # ⛔ A store whose subtable did not resolve has no region count to give — and a blend with
         # none dropped only `n`, leaving the n x k deltas on the stack for the next operator to draw
-        # as coordinates (1.1.2 audit). Asked for one, it refuses; so does a region list whose axis
-        # count is not fvar's (FreeType: "Axis count mismatch", cffload.c).
-        if (load64(s + RC_VST) != 0 && load64(s + RC_IVD) == 0) { store64(s + RC_BAD, 1); return 0 - 1; }
+        # as coordinates (1.1.2 audit). Asked for one, it refuses — and since 1.2.6 in a font with NO
+        # store as well, where the same thing happened (FreeType refuses it; the chapter forbids it); so
+        # does a region list whose axis count is not fvar's (FreeType: "Axis count mismatch", cffload.c).
+        if (load64(s + RC_IVD) == 0) { store64(s + RC_BAD, 1); return 0 - 1; }
         if (load64(s + RC_AXBAD) != 0) { store64(s + RC_BAD, 1); return 0 - 1; }
         var k = load64(s + RC_NREG);
         if (nb + nb * k > sp) { store64(s + RC_BAD, 1); return 0 - 1; }
+        # ⛔ Over no regions a blend takes no deltas, so the same values can be blended for ever at two
+        # operators a time: a 1,004-byte font spent 0.3 s a glyph. Its values are charged; with regions
+        # each delta was, as a number (1.2.6).
+        if (k == 0) { store64(s + RC_OPS, load64(s + RC_OPS) + nb); }
         var base = sp - nb - nb * k;
         # ⭐ INSTANCING, and it is the same three lines plus a weighted sum. With no axes set
         # RC_NSCAL is 0 and the deltas are simply dropped — byte-identical to 0.4.9 (the default
@@ -1195,7 +1292,13 @@ fn rekha_cff_op(s, op, depth): i64 {
         store64(s + RC_SP, base + nb);
         return 0;
     }
-    if (load64(s + RC_OPEN) == 0) { store64(s + RC_BAD, 1); return 0 - 1; }   # drawing before moveto
+    if (sp == 0 || load64(s + RC_OPEN) == 0) {
+        if (rekha_cff_draws(op) == 0) { return rekha_cff_other(s, op); }
+        # with no operands there is nothing to draw, and a flex always has some
+        if (sp == 0 && op < 1200) { return 0; }
+        store64(s + RC_BAD, 1);                     # drawing before a moveto
+        return 0 - 1;
+    }
     if (op == 5) {                                  # rlineto
         if (sp < 2 || sp % 2 != 0) { store64(s + RC_BAD, 1); return 0 - 1; }
         while (i < sp) {
@@ -1342,12 +1445,180 @@ fn rekha_cff_op(s, op, depth): i64 {
         store64(s + RC_SP, 0);
         return 0;
     }
-    store64(s + RC_BAD, 1);                         # reserved, arithmetic / storage: not read
-    return 0 - 1;
+    return rekha_cff_other(s, op);
 }
 
-# Run glyph `gid`'s charstring once (count pass when `fill` is 0). Returns 1 when it decoded under
-# every rule, else 0.
+# 1 when `op` draws: the lineto, curveto and flex operators.
+fn rekha_cff_draws(op): i64 {
+    if (op >= 5 && op <= 8) { return 1; }
+    if (op >= 24 && op <= 27) { return 1; }
+    return op == 30 || op == 31 || (op >= 1234 && op <= 1237);
+}
+
+# An operator this dialect does not define: it clears the stack, and the charstring goes on.
+fn rekha_cff_ignore(s): i64 {
+    store64(s + RC_SP, 0);
+    return 0;
+}
+
+# The operators left over: a CFF's arithmetic, and whatever nobody defines.
+fn rekha_cff_other(s, op): i64 {
+    if (load64(s + RC_V2) == 0) {
+        var need = rekha_cff_arith_need(op);
+        if (need > 0) { return rekha_cff_arith(s, op, need); }
+        if (op == 1223) {                           # random
+            store64(s + RC_BAD, 1);
+            return 0 - 1;
+        }
+    }
+    return rekha_cff_ignore(s);
+}
+
+# How many operands a CFF arithmetic, storage or conditional operator takes; 0 = it is not one.
+fn rekha_cff_arith_need(op): i64 {
+    if (op == 1203 || op == 1204 || op == 1210 || op == 1211 || op == 1212) { return 2; }   # and or add sub div
+    if (op == 1215 || op == 1220 || op == 1224 || op == 1228 || op == 1230) { return 2; }   # eq put mul exch roll
+    if (op == 1205 || op == 1209 || op == 1214 || op == 1218) { return 1; }                 # not abs neg drop
+    if (op == 1221 || op == 1226 || op == 1227 || op == 1229) { return 1; }                 # get sqrt dup index
+    if (op == 1222) { return 4; }                                                           # ifelse
+    return 0;
+}
+
+# `v` as the signed 32 bits FreeType keeps an operand in.
+fn rekha_cff_s32(v): i64 {
+    v = v & 0xFFFFFFFF;
+    if (v >= 0x80000000) { v = v - 0x100000000; }
+    return v;
+}
+
+# sqrt of a 16.16 number, rounded to the nearest (FT_SqrtFixed); 0 for a negative one.
+fn rekha_cff_sqrt(v): i64 {
+    if (v <= 0) { return 0; }
+    var r = v << 16;
+    var q = 0;
+    var b = 1 << 23;                                # v < 2^31, so the root is below 2^24
+    while (b > 0) {
+        if ((q + b) * (q + b) <= r) { q = q + b; }
+        b = b >> 1;
+    }
+    if (r - q * q > q) { q = q + 1; }
+    return q;
+}
+
+# One arithmetic, storage or conditional operator (TN 5177, 4.4 - 4.6), on the top `need` operands. 0, or
+# -1 for too few of them, no room for the result, or a real where the format wants an integer.
+# ⚠ `roll` turns the TOP n operands, as the note says. FreeType 2.14.3 turns the bottom n of its stack
+# (cf2_stack_roll), which is the same thing only when n is all of them.
+fn rekha_cff_arith(s, op, need): i64 {
+    var stk = load64(s + RC_STK);
+    var stkf = load64(s + RC_STKF);
+    var sp = load64(s + RC_SP);
+    if (sp < need) { store64(s + RC_BAD, 1); return 0 - 1; }
+    var at = sp - need;                             # where the first operand is, and the result goes
+    var a = load64(stk + at * 8);
+    var b = 0;
+    if (need > 1) { b = load64(stk + (at + 1) * 8); }
+    var v = 0;
+    var real = 1;                                   # and, or, not and eq answer an INTEGER
+    if (op == 1203) { v = (a != 0 && b != 0) * 65536; real = 0; }
+    if (op == 1204) { v = (a != 0 || b != 0) * 65536; real = 0; }
+    if (op == 1205) { v = (a == 0) * 65536; real = 0; }
+    if (op == 1215) { v = (a == b) * 65536; real = 0; }
+    if (op == 1209) {
+        v = sd_abs(a);
+        if (v > 0x7FFFFFFF) { v = 0x7FFFFFFF; }
+    }
+    if (op == 1210) { v = rekha_cff_s32(a + b); }
+    if (op == 1211) { v = rekha_cff_s32(a - b); }
+    if (op == 1214) {
+        v = 0 - a;
+        if (v > 0x7FFFFFFF) { v = 0x7FFFFFFF; }
+    }
+    if (op == 1212) {
+        v = 0x7FFFFFFF;
+        if (b != 0) { v = ((sd_abs(a) << 16) + sd_abs(b) / 2) / sd_abs(b); }
+        if ((a < 0) != (b < 0)) { v = 0 - v; }
+        v = rekha_cff_s32(v);
+    }
+    if (op == 1224) {
+        v = (sd_abs(a * b) + 32768) >> 16;          # halves away from 0, as FT_MulFix has them
+        if ((a < 0) != (b < 0)) { v = 0 - v; }
+        v = rekha_cff_s32(v);
+    }
+    if (op == 1226) { v = rekha_cff_sqrt(a); }
+    if (op == 1222) {                               # s1 s2 v1 v2: s1 when v1 <= v2
+        v = a;
+        if (load64(stk + (at + 2) * 8) > load64(stk + (at + 3) * 8)) { v = b; }
+    }
+    if (op == 1218) { store64(s + RC_SP, at); return 0; }
+    if (op == 1227 || op == 1228) {                 # dup, exch
+        if (at + 2 > load64(s + RC_SMAX)) { store64(s + RC_BAD, 1); return 0 - 1; }
+        if (op == 1227) { b = a; }
+        store64(stk + at * 8, b);
+        store64(stk + (at + 1) * 8, a);
+        store8(stkf + at, 1);
+        store8(stkf + at + 1, 1);
+        store64(s + RC_SP, at + 2);
+        return 0;
+    }
+    if (op == 1220 || op == 1221 || op == 1229 || op == 1230) {
+        # the last operand counts something, so it is an integer; roll's first is one too
+        if (rekha_cff_fixed(s, sp - 1) != 0) { store64(s + RC_BAD, 1); return 0 - 1; }
+        var n = sd_asr(load64(stk + (sp - 1) * 8), 16);
+        store64(s + RC_SP, at);
+        if (op == 1230) {
+            if (rekha_cff_fixed(s, at) != 0) { store64(s + RC_BAD, 1); return 0 - 1; }
+            return rekha_cff_roll(s, sd_asr(a, 16), n);
+        }
+        if (op == 1229) {                           # index: a negative one names the top operand
+            if (at == 0) { return 0; }
+            if (n < 0) { n = 0; }
+            if (n >= at) { n = at - 1; }
+            v = load64(stk + (at - 1 - n) * 8);
+        } else {
+            if (n < 0 || n >= REKHA_CFF_NTRANS) { return 0; }
+            var cell = stk + REKHA_CFF_TRANS_AT + n * 8;
+            var bits = load64(s + RC_TPUT);
+            if (op == 1220) {
+                store64(cell, a);
+                store64(s + RC_TPUT, bits | (1 << n));
+                return 0;
+            }
+            if ((bits & (1 << n)) != 0) { v = load64(cell); }
+        }
+    }
+    store64(stk + at * 8, v);
+    store8(stkf + at, real);
+    store64(s + RC_SP, at + 1);
+    return 0;
+}
+
+# Turn the top `n` operands `j` places toward the top of the stack (a negative `j`, away from it).
+fn rekha_cff_roll(s, n, j): i64 {
+    if (n < 2) { return 0; }
+    var sp = load64(s + RC_SP);
+    if (n > sp) { store64(s + RC_BAD, 1); return 0 - 1; }
+    j = j % n;
+    if (j < 0) { j = j + n; }
+    var stk = load64(s + RC_STK) + (sp - n) * 8;
+    var stkf = load64(s + RC_STKF) + sp - n;
+    var old: i64[48];                               # REKHA_CFF_MAXSTACK: a CFF2 has no roll
+    var oldf[48];
+    var i = 0;
+    while (i < n) {
+        store64(&old + i * 8, load64(stk + i * 8));
+        store8(&oldf + i, load8(stkf + i));
+        i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+        store64(stk + ((i + j) % n) * 8, load64(&old + i * 8));
+        store8(stkf + (i + j) % n, load8(&oldf + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
 # ================================================================
 # `seac` — the accented glyph an old CFF face builds from two others (0.4.7).
 #
@@ -1450,14 +1721,18 @@ fn rekha_cff_sid_to_gid(font, sid): i64 {
 }
 
 # Draw glyph `g` into the running state, starting from (x0, y0) in 16.16. Everything a charstring
-# owns is reset first — the stack, the current point, the stem count, the width flag and the open
-# contour — while the POINT counters, the operator budget and the output pointers carry over, which
-# is what makes this a composition rather than a second glyph.
+# owns is reset first — the stack, the current point, the stem count, whether the hint mask is in force,
+# the transient array, the width flag and the open contour — while the POINT counters, the operator
+# budget and the output pointers carry over, which is what makes this a composition rather than a second
+# glyph. ⛔ The mask went unreset from 1.1.2 to 1.2.5: the base's first moveto closed the ACCENT's stem
+# list too, so an accent with a hintmask was refused, or ran its mask bytes as operators.
 fn rekha_cff_seac_part(font, s, g, x0, y0): i64 {
     store64(s + RC_SP, 0);
     store64(s + RC_X, x0);
     store64(s + RC_Y, y0);
     store64(s + RC_STEMS, 0);
+    store64(s + RC_HMASK, 0);
+    store64(s + RC_TPUT, 0);
     store64(s + RC_WDONE, 0);
     store64(s + RC_OPEN, 0);
     store64(s + RC_SEAC, 0);
@@ -1489,6 +1764,8 @@ fn rekha_cff_seac(font, s, gid): i64 {
     return rekha_cff_seac_part(font, s, agid, load64(s + RC_ADX), load64(s + RC_ADY));
 }
 
+# Run glyph `gid`'s charstring once (count pass when `fill` is 0). Returns 1 when it decoded under
+# every rule, else 0.
 fn rekha_cff_run(font, gid, s, stk, fill): i64 {
     var buf = load64(font);
     var end = load64(font + 224);
@@ -1534,8 +1811,8 @@ fn rekha_cff_run(font, gid, s, stk, fill): i64 {
             if (ivd0 < 0) { return 0; }
             store64(s + RC_IVD, ivd0);
             if (ivd0 != 0) { store64(s + RC_NREG, rekha_rd_u16(buf, ivd0 + 4)); }
+            store64(s + RC_NSCAL, rekha_cff2_scalars(font));
             store64(s + RC_SCAL, load64(font + 320));
-            store64(s + RC_NSCAL, load64(font + 328));
         }
     }
     var o: i64[2];
@@ -1548,8 +1825,6 @@ fn rekha_cff_run(font, gid, s, stk, fill): i64 {
         # ⛔ A CFF2 charstring ENDS WHEN ITS BYTES DO — there is no terminator to look for, so the
         # success condition is the exact opposite of CFF's. `rekha_cff_exec` answers 0 at the end of
         # the bytes, and the open contour is ours to close, which `endchar` would have done in a CFF.
-        # A top-level `return` answers -2 and the glyph is refused (BAD_GLYF "charstring"), as
-        # FreeType refuses it: "cannot return from top charstring" (psintrp.c:1055-1059).
         if (r != 0) { return 0; }
         rekha_cff_close(s);
     } else {
@@ -1587,12 +1862,13 @@ fn rekha_cff_refused(font, s): i64 {
 # ⚠ No load context: a CFF glyph has no components, so one decode is one load, and its points are
 # already capped at REKHA_COMPOSITE_MAXP — below any budget a context would carry.
 fn rekha_cff_load(font, gid): i64 {
-    var s: i64[41];
+    var s: i64[42];
     # ⚠ ONE array, sized for the larger dialect (4,104 B of frame), and RC_SMAX is what actually
     # bounds a run — a CFF still refuses its 49th operand. Sizing it per dialect would need two
     # frames or an allocation, and rekha_cff_load is called once per glyph, not per point. The 65
-    # slots after the 513 are RC_STKF's bytes, one per operand (1.1.2).
-    var stk: i64[578];
+    # slots after the 513 are RC_STKF's bytes, one per operand (1.1.2), and the last 32 the transient
+    # array of `put` and `get` (1.2.6).
+    var stk: i64[610];
     # An id outside the CharStrings INDEX answers what the glyf path answers (rekha_glyf_span):
     # empty, REKHA_ERR_OTHER "glyph id". maxp.numGlyphs is the font's word, not the CFF's, so a
     # cmap can hand rekha an id in the gap between the two.

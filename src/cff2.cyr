@@ -37,30 +37,40 @@
 #     not fit, once something actually asks it for a region count;
 #   - a `vsindex` naming a subtable the store does not have, or appearing after a `blend` or twice
 #     (both are spec MUSTs, enforced in cff.cyr).
-# ⚠ A `blend` in a font with NO variation store is a no-op that keeps its default values rather than
-# a refusal: there are no deltas to drop, and the rendered result is the one the default instance
-# asks for. An explicit `vsindex` into a store that is not there IS refused — it names something.
+# ⛔ A `blend` in a font with NO variation store empties the glyph (1.2.6), as an explicit `vsindex` does:
+# nothing says how many deltas it drops. Through 1.2.5 it dropped none, and drew them as coordinates.
 
 var REKHA_TAG_CFF2 = 0x43464632;   # 'CFF2'
 
-# The number of regions ItemVariationData[idx] blends over — which is how many delta values one
-# `blend` drops per blended number. -1 when the store, the index or any bound does not hold.
+# Where the ItemVariationStore behind the u16 length at `vstore` ends; it may be past `end`, the CFF2
+# table's, which the callers check.
+# ⚠ A length of 65535 means "longer than this field can say" (1.2.6): fontTools writes min(0xFFFF, length)
+# and reads such a store to the end of its data, FreeType skips the field, and HarfBuzz holds the store to
+# the table. Read as a length it cut a store of 840 regions over 13 axes short, and every blend refused.
+fn rekha_cff2_store_end(buf, vstore, end): i64 {
+    var n = rekha_rd_u16(buf, vstore);
+    if (n == 65535) { return end; }
+    return vstore + 2 + n;
+}
+
+# The absolute offset of ItemVariationData[idx], or 0 when the store, the index or any bound does not
+# hold. Its regionIndexCount, at +4, is how many delta values one `blend` drops per blended number.
 #
 # VariationStore: u16 length, then the ItemVariationStore it sizes.
 # ItemVariationStore: format u16 (= 1) · variationRegionListOffset u32 · itemVariationDataCount u16
 #   · itemVariationDataOffsets[count] u32, all offsets from the store's own start.
 # ItemVariationData: itemCount u16 · wordDeltaCount u16 · regionIndexCount u16 · the region indexes.
-# ⚠ Only regionIndexCount is read. The region list and the delta sets are what a NON-default
-# instance would need, and rekha never reaches for them.
+# ⚠ The delta sets are not read: a CFF2's deltas are in its charstrings.
 fn rekha_cff2_ivd(buf, vstore, end, idx): i64 {
     if (vstore == 0) { return 0; }
     if (idx < 0) { return 0; }
     if (vstore + 2 > end) { return 0; }
     var ivs = vstore + 2;
-    var ivend = ivs + rekha_rd_u16(buf, vstore);
+    var ivend = rekha_cff2_store_end(buf, vstore, end);
     if (ivend > end) { return 0; }
-    if (ivs + 8 > ivend) { return 0; }
-    if (rekha_rd_u16(buf, ivs) != 1) { return 0; }
+    var h: i64[2];
+    if (rekha_ivs_head(buf, ivs, ivend, &h) == 0) { return 0; }
+    var nreg = load64(&h + 8);
     var cnt = rekha_rd_u16(buf, ivs + 6);
     if (idx >= cnt) { return 0; }
     if (ivs + 8 + cnt * 4 > ivend) { return 0; }
@@ -78,11 +88,7 @@ fn rekha_cff2_ivd(buf, vstore, end, idx): i64 {
     # ⛔ ...and every index has to NAME a region. Through 1.1.1 one past the region list was skipped
     # in the blend — its delta 0, every other region's applied: a half-varied outline. FreeType
     # refuses it ("region index out of range", cffload.c), and so does rekha's own HVAR reader
-    # (src/hvar.cyr, rekha_ivs_delta). The region list must fit whole, as the scalars read it.
-    var rl = ivs + rekha_rd_u32(buf, ivs + 2);
-    if (rl < ivs || rl + 4 > ivend) { return 0; }
-    var nreg = rekha_rd_u16(buf, rl + 2);
-    if (rl + 4 + nreg * rekha_rd_u16(buf, rl) * 6 > ivend) { return 0; }
+    # (src/hvar.cyr, rekha_ivs_delta).
     var j = 0;
     while (j < nri) {
         if (rekha_rd_u16(buf, ivd + 6 + j * 2) >= nreg) { return 0; }
@@ -103,22 +109,21 @@ fn rekha_cff2_axes_bad(font): i64 {
     var buf = load64(font);
     var end = load64(font + 224);
     if (vstore + 2 > end) { return 0; }
-    var ivs = vstore + 2;
-    var ivend = ivs + rekha_rd_u16(buf, vstore);
-    if (ivend > end || ivs + 8 > ivend) { return 0; }
-    var rl = ivs + rekha_rd_u32(buf, ivs + 2);
-    if (rl < ivs || rl + 4 > ivend) { return 0; }
-    if (rekha_rd_u16(buf, rl) != nax) { return 1; }
-    return 0;
+    var ivend = rekha_cff2_store_end(buf, vstore, end);
+    if (ivend > end) { return 0; }
+    var h: i64[2];
+    if (rekha_ivs_head(buf, vstore + 2, ivend, &h) == 0) { return 0; }
+    return load64(&h) != nax;
 }
 
 # The ItemVariationData a Font DICT's glyphs start from: its Private DICT's `vsindex` (22) resolved
 # through the store, or 0. -1 only when an explicit vsindex names something the store does not have.
 # ⚠ Lenient in two places, on purpose. No Private DICT, no vsindex operator, or no variation store
-# all give 0 — a `blend` then drops nothing and keeps its defaults, which is the right rendering for
-# the default instance. An index that IS written down and does not resolve is a refusal.
+# all give 0, which the `blend` that needs a subtable refuses. An index that IS written down and does
+# not resolve is a refusal here.
 fn rekha_cff2_priv_ivd(buf, cff, end, a, b, vstore): i64 {
     if (vstore == 0) { return 0; }
+    if (b - a > REKHA_CFF_MAXDICT) { return 0 - 1; }    # unread, so its vsindex is not known: no glyph, not a guess
     var d: i64[3];
     # A Private DICT is a MUST in a CFF2 Font DICT. Without a readable one the glyphs start from
     # subtable 0, as FreeType's do — through 1.1.1 this answered 0 here, and a blend then took no
@@ -262,7 +267,7 @@ fn rekha_cff2_resolve(f): i64 {
         if (load64(&d + 8) < 0) { return 0; }
         vstore = cff + load64(&d + 8);
         if (vstore + 2 > end) { return 0; }
-        if (vstore + 2 + rekha_rd_u16(buf, vstore) > end) { return 0; }
+        if (rekha_cff2_store_end(buf, vstore, end) > end) { return 0; }
     }
 
     if (rekha_cff_matrix_store(f, buf, ta, tb, 27) == 0) { return 0; }

@@ -3,7 +3,7 @@ name: Differentials
 # rekha against FreeType, fontTools and HarfBuzz, from pinned inputs (1.2.1): scripts/ci-differentials.sh.
 #
 # ⚠ WHY THIS IS NOT PART OF ci.yml, and gates neither a pull request nor a release: it downloads a FreeType
-# release, three Python packages and 28 fonts, so another site's outage would block work it says nothing
+# release, three Python packages and 32 fonts, so another site's outage would block work it says nothing
 # about. ci.yml needs the toolchain and sadish and nothing else.
 #
 # ⚠ EVERY REFERENCE IS PINNED BY HASH, so only a change in this repository can change an answer. That is

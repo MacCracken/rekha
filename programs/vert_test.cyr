@@ -311,6 +311,14 @@ fn t_vmtx(): i64 {
     check(rekha_advance_height(g_f, 3), 1030);
     check(rekha_top_side_bearing(g_f, 3), 53);
     check(rekha_top_side_bearing(g_f, 4), 0);
+    # a file that ends inside vmtx holds the metrics it holds, as with hmtx (1.2.6); the table was absent before
+    opts_reset();
+    check(openf() != 0, 1);
+    check(rekha_find_table(g_f, REKHA_TAG_VMTX) > 0, 1);
+    g_f = rekha_font_open(FB, rekha_find_table(g_f, REKHA_TAG_VMTX) + 4 * 2 + 1);
+    check(rekha_advance_height(g_f, 1), vadv(1));
+    check(rekha_top_side_bearing(g_f, 1), vtsb(1));
+    check(rekha_advance_height(g_f, 2), 0);
     # ⛔ past numGlyphs there is no bearing: a vmtx padded past the tail answered VORG's majorVersion
     # (1) as gid 6's top side bearing through 1.1.1 (1.1.2 audit)
     opts_reset();
@@ -514,6 +522,7 @@ fn main(): i64 {
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

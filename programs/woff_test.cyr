@@ -45,17 +45,26 @@ var g_face = 0;
 var g_face_len = 0;
 var WCAP = 1048576;
 
-# Wrap the SFNT at (s, slen) into a WOFF 1.0 file at `out`. compress = 1: zlib each table where the
-# stream is shorter; 0: store every table. Returns the WOFF length.
+# Wrap the SFNT at (s, slen) into a WOFF 1.0 file at `out`, the data in the order it has there. compress = 1:
+# zlib each table where the stream is shorter; 0: store every table. Returns the WOFF length.
 fn woff_build(s, slen, out, compress): i64 {
     var n = rekha_rd_u16(s, 4);
     memset(out, 0, WCAP);
     var at = REKHA_WOFF_HDR_LEN + n * REKHA_WOFF_DIR_LEN;
     var total = 12 + n * 16;
-    var i = 0;
-    while (i < n) {
+    var last = 0 - 1;
+    var t = 0;
+    while (t < n) {
+        var i = 0;
+        var k = 0;
+        var off = 1 << 40;                                       # the next table's
+        while (k < n) {
+            var o = rekha_rd_u32(s, 12 + k * 16 + 8);
+            if (o > last && o < off) { off = o; i = k; }
+            k = k + 1;
+        }
+        last = off;
         var d = 12 + i * 16;
-        var off = rekha_rd_u32(s, d + 8);
         var olen = rekha_rd_u32(s, d + 12);
         var e = REKHA_WOFF_HDR_LEN + i * REKHA_WOFF_DIR_LEN;
         rekha_wr_u32(out, e, rekha_rd_u32(s, d));
@@ -73,7 +82,7 @@ fn woff_build(s, slen, out, compress): i64 {
         rekha_wr_u32(out, e + 8, clen);
         at = at + rekha_pad4(clen);
         total = total + rekha_pad4(olen);
-        i = i + 1;
+        t = t + 1;
     }
     rekha_wr_u32(out, 0, REKHA_WOFF_SIG);
     rekha_wr_u32(out, 4, rekha_rd_u32(s, 0));
@@ -182,6 +191,8 @@ fn t_roundtrip(): i64 {
         memset(g_out, 0xEE, WCAP);
         check(rekha_woff_decode(g_w, g_wlen, g_out, WCAP), size);
         check(pad_is_zero(g_out), 1);                            # the 4-byte padding is written, as 0
+        check(size, g_face_len);
+        check(bytes_equal(g_out, g_face, size), 1);              # ⛔ the font itself, bit for bit (1.2.6)
         check(tables_equal(g_out, g_face), 1);
         check(tables_equal(g_face, g_out), 1);
         check(rekha_rd_u32(g_out, 0), 0x00010000);
@@ -197,6 +208,89 @@ fn t_roundtrip(): i64 {
         mode = mode + 1;
     }
     check(font_digest(rekha_font_open_any(g_face, g_face_len)), want);   # plain SFNT through _any
+    return 0;
+}
+
+# `n` stored tables, the one of rank r in the file `(r * step) mod n`th in the directory; every fourth is empty.
+fn ordered(n, step): i64 {
+    memset(g_b, 0, 65536);
+    var at = REKHA_WOFF_HDR_LEN + n * REKHA_WOFF_DIR_LEN;
+    var total = 12 + n * 16;
+    var r = 0;
+    while (r < n) {
+        var i = r * step % n;
+        var e = REKHA_WOFF_HDR_LEN + i * REKHA_WOFF_DIR_LEN;
+        var len = 4;
+        if (i % 4 == 3) { len = 0; }
+        rekha_wr_u32(g_b, e, 0x41414141 + i);
+        rekha_wr_u32(g_b, e + 4, at);
+        rekha_wr_u32(g_b, e + 8, len);
+        rekha_wr_u32(g_b, e + 12, len);
+        rekha_wr_u32(g_b, e + 16, 0xC0000000 + i);
+        rekha_wr_u32(g_b, at, 0xD0000000 + i);
+        at = at + len;                                           # an empty one shares the next one's offset
+        total = total + len;
+        r = r + 1;
+    }
+    rekha_wr_u32(g_b, 0, REKHA_WOFF_SIG);
+    rekha_wr_u32(g_b, 4, 0x00010000);
+    rekha_wr_u32(g_b, 8, at);
+    rekha_wr_u16(g_b, 12, n);
+    rekha_wr_u32(g_b, 16, total);
+    memset(g_out, 0xEE, total);
+    check(rekha_woff_decode(g_b, at, g_out, total), total);
+    var want = 12 + n * 16;
+    var bad = 0;
+    r = 0;
+    while (r < n) {
+        var j = r * step % n;
+        var d = 12 + j * 16;
+        var l = 4;
+        if (j % 4 == 3) { l = 0; }
+        bad = bad + (rekha_rd_u32(g_out, d) != 0x41414141 + j);
+        bad = bad + (rekha_rd_u32(g_out, d + 4) != 0xC0000000 + j);
+        bad = bad + (rekha_rd_u32(g_out, d + 8) != want);
+        bad = bad + (rekha_rd_u32(g_out, d + 12) != l);
+        if (l != 0) { bad = bad + (rekha_rd_u32(g_out, want) != 0xD0000000 + j); }
+        want = want + l;
+        r = r + 1;
+    }
+    return check(bad, 0);
+}
+
+fn t_order(): i64 {
+    g_group = "A order of the data";
+    var n = 1;
+    while (n <= 40) {
+        ordered(n, 1);
+        ordered(n, n - 1 + (n == 1));                            # backwards
+        n = n + 1;
+    }
+    n = 7;
+    while (n < 1500) {
+        if (n % 5 != 0) { ordered(n, 5); }
+        if (n % 11 != 0) { ordered(n, 11); }
+        n = n + 97;
+    }
+    # six entries that name one block, the fourth empty: it comes first, the others as the directory has them
+    ordered(6, 1);
+    var at = rekha_rd_u32(g_b, dirent(0) + 4);
+    n = 0;
+    while (n < 6) {
+        rekha_wr_u32(g_b, dirent(n) + 4, at);
+        n = n + 1;
+    }
+    var len = rekha_rd_u32(g_b, 16);
+    check(rekha_woff_decode(g_b, rekha_rd_u32(g_b, 8), g_out, len), len);
+    var bad = 0;
+    n = 0;
+    while (n < 6) {
+        var want = 108 + (n - (n > 3)) * 4;
+        if (n == 3) { want = 108; }
+        bad = bad + (rekha_rd_u32(g_out, 12 + n * 16 + 8) != want);
+        n = n + 1;
+    }
+    check(bad, 0);
     return 0;
 }
 
@@ -405,6 +499,7 @@ fn main(): i64 {
     g_b = alloc(WCAP);
     g_out = alloc(WCAP);
     t_roundtrip();
+    t_order();
     t_refuse();
     t_guard();
     if (g_fails == 0) {
@@ -413,6 +508,7 @@ fn main(): i64 {
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

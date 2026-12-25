@@ -332,7 +332,7 @@ fn comp_ok(cm, whole, end): i64 {
     return glyf_ok(whole, end);
 }
 
-# One contour of 65,535 points on one spot, `ng` times over.
+# One contour of 65,535 points on one spot, on and off the curve by turns, `ng` times over.
 fn big(ng): i64 {
     base();
     o_ng = ng;
@@ -342,7 +342,8 @@ fn big(ng): i64 {
     while (g < ng) {
         hex(part(S_NC) + g * 2, "0001");
         hex(part(S_NP) + g * 3, "FDFFFF");
-        memset(part(S_FL) + g * 65535, 1, 65535);
+        var i = 0;
+        while (i < 65535) { store8(part(S_FL) + g * 65535 + i, 1 + (i & 1) * 128); i = i + 1; }
         memset(part(S_GL) + g * 65536, 0, 65536);
         g = g + 1;
     }
@@ -352,6 +353,33 @@ fn big(ng): i64 {
     store64(&g_plen + S_GL * 8, ng * 65536);
     set(S_CM, ""); set(S_BM, "00000000"); set(S_BB, ""); set(S_IN, "");
     return 0;
+}
+
+# One contour of `n` points on one spot, all on the curve: its glyph is 14 bytes and the flags `want`.
+fn flat(n, ovl, want): i64 {
+    base();
+    o_ng = 1;
+    o_nhm = 1;
+    o_locaolen = 4;
+    o_opt = ovl;
+    if (ovl != 0) { set(S_OV, "80"); }
+    set(P_HM, "03 0064");
+    set(S_NC, "0001"); set(S_CM, ""); set(S_BM, "00000000"); set(S_BB, ""); set(S_IN, "");
+    store64(&g_plen + S_NP * 8, hex(part(S_NP), "FD0000"));
+    put_u16(part(S_NP), 1, n);
+    memset(part(S_FL), 1, n);
+    memset(part(S_GL), 0, n + 1);
+    store64(&g_plen + S_FL * 8, n);
+    store64(&g_plen + S_GL * 8, n + 1);
+    font();
+    check(rebuild() != 0, 1);
+    var k = hex(g_tmp, want);
+    check(out_table(0, REKHA_TAG_GLYF2, 1), (14 + k + 1) / 2 * 2);
+    var at = out_table(0, REKHA_TAG_GLYF2, 0) + 14;
+    var bad = 0;
+    var i = 0;
+    while (i < k) { bad = bad + (load8(g_out + at + i) != load8(g_tmp + i)); i = i + 1; }
+    return check(bad, 0);
 }
 
 fn t_glyf(): i64 {
@@ -452,7 +480,32 @@ fn t_glyf(): i64 {
     base(); o_ifmt = 2; refused();
     base(); set(S_BM, ""); set(S_BB, ""); refused();
     base(); set(S_NC, "0001 FFFE 0000"); refused();    # neither a count nor -1
-    base(); set(S_NP, "00"); refused();                # a contour of nothing
+    base(); set(S_NP, "00"); refused();                # points that belong to no contour
+    # ⛔ a contour of nothing costs its own glyph, as in any other container (1.2.6:
+    # it cost the font): last, first, alone
+    var v = 0;
+    while (v < 3) {
+        base();
+        if (v == 0) { set(S_NC, "0002 FFFF 0000"); set(S_NP, "03 00"); }
+        if (v == 1) { set(S_NC, "0002 FFFF 0000"); set(S_NP, "00 03"); }
+        if (v == 2) { set(S_NP, "00"); set(S_FL, ""); set(S_GL, "00 02"); }
+        font();
+        check(rebuild() != 0, 1);
+        var at = out_table(0, REKHA_TAG_GLYF2, 0) + 10;
+        if (v == 0) { check(rekha_rd_u32(g_out, at), 0x00020002); }
+        if (v == 1) { check(rekha_rd_u32(g_out, at), 0xFFFF0002); }
+        if (v == 2) { check(rekha_rd_u32(g_out, at), 0xFFFF0000); }
+        put_u16(g_out, out_table(0, REKHA_TAG_HEAD2, 0) + 18, 1000);
+        var f = rekha_font_open(g_out, g_size);
+        check(rekha_outline_n_points(rekha_load_glyph(f, 0)), 0);
+        var why = REKHA_ERR_BAD_GLYF;
+        if (v == 2) { why = REKHA_ERR_OOM; }           # endPt 65535: past the point cap
+        check(rekha_font_error(f), why);
+        rekha_font_error_clear(f);
+        rekha_load_glyph(f, 2);
+        check(rekha_font_error(f), REKHA_OK);
+        v = v + 1;
+    }
     # an empty glyph's box
     base(); set(S_BM, "60000000"); set(S_BB, "0001 0002 0003 0004 0001 0002 0003 0004"); refused();
     base(); set(S_BM, "00000000"); set(S_BB, ""); refused();   # a composite without one
@@ -465,8 +518,12 @@ fn t_glyf(): i64 {
     comp_ok("0042 0000 0506 4000 2000", "FFFF 0001 0002 0003 0004 0042 0000 0506 4000 2000", "0000 000A");
     comp_ok("0082 0000 0506 4000 0000 0000 2000", "FFFF 0001 0002 0003 0004 0082 0000 0506 4000 0000 0000 " +
       "2000", "0000 000C");
+    # ⛔ a record that sets two of the transform flags has the first one's (1.2.6), as every glyf reader takes it
+    comp_ok("008A 0000 0506 4000", "FFFF 0001 0002 0003 0004 008A 0000 0506 4000", "0000 0009");
+    comp_ok("004A 0000 0506 4000", "FFFF 0001 0002 0003 0004 004A 0000 0506 4000", "0000 0009");
+    comp_ok("00C2 0000 0506 4000 2000", "FFFF 0001 0002 0003 0004 00C2 0000 0506 4000 2000", "0000 000A");
     comp_ok("0022 0000 0506 0002 0000 0708", "FFFF 0001 0002 0003 0004 0022 0000 0506 0002 0000 0708", "0000 000B");
-    # 256 components, and one too many
+    # 256 components, and 257 (1.2.6: they cost the font; how many a glyph may load is glyf.cyr's to say)
     var c = 256;
     while (c < 258) {
         i = 0;
@@ -479,7 +536,7 @@ fn t_glyf(): i64 {
         store64(&g_plen + S_CM * 8, c * 6);
         font();
         rebuild();
-        if (c == 256) { check(out_table(0, REKHA_TAG_GLYF2, 1), 10 + 256 * 6); } else { check(g_size, 0); }
+        check(out_table(0, REKHA_TAG_GLYF2, 1), 10 + c * 6);
         c = c + 1;
     }
 
@@ -500,6 +557,23 @@ fn t_glyf(): i64 {
     font();
     check(rebuild() != 0, 1);
     holds(0, REKHA_TAG_LOCA2, "00000000 0001000E 0002001C");
+
+    # ⛔ equal flags in runs, which stop at 256; the overlap bit is the first flag's alone. A rebuilt glyf is so never
+    # longer than the encoder's, and a short loca that held the one holds the other (1.2.6: a font was refused)
+    flat(1, 0, "31");
+    flat(2, 0, "39 01");
+    flat(3, 0, "39 02");
+    flat(3, 1, "71 39 01");
+    flat(256, 0, "39 FF");
+    flat(257, 0, "39 FF 31");
+    flat(258, 0, "39 FF 39 01");
+    flat(257, 1, "71 39 FF");
+    big(2);
+    o_locaolen = 6;
+    memset(part(S_FL), 1, 2 * 65535);
+    font();
+    check(rebuild() != 0, 1);
+    holds(0, REKHA_TAG_LOCA2, "0000 0107 020E");
     return 0;
 }
 
@@ -593,6 +667,9 @@ fn t_dir(): i64 {
     check(rekha_woff2_face_count(0, g_wlen), 0);
     check(rekha_woff2_block_size(g_w, g_wlen), g_tdlen);
     check(rekha_woff2_block_size(0, g_wlen), 0);
+    # the block a caller could not allocate, handed on (1.2.6: both faulted)
+    check(rekha_woff2_sfnt_size(g_w, g_wlen, 0, rekha_woff2_block_size(g_w, g_wlen)), 0);
+    check(rekha_woff2_decode(g_w, g_wlen, 0, rekha_woff2_block_size(g_w, g_wlen), g_out, 65536), 0);
     check(rekha_woff2_block_size(g_w, g_wlen - 1), 0);
     check(rekha_w2_dir(0, g_wlen, g_tmp, 6, g_tmp + 8192), 0);
     check(rekha_w2_dir(g_w, 47, g_tmp, 6, g_tmp + 8192), 0);

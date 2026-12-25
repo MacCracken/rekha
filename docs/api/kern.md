@@ -17,9 +17,9 @@ pixel form, rounded half up.
 fn rekha_gpos_kern_present(font): i64
 ```
 
-Answers 1 when the font carries a version-1 GPOS table with at least one `kern` FeatureRecord whose lookups resolve (any lookup type — a feature whose lookups are all types rekha skips still answers 1, per programs/gpos_test.cyr:578), else 0; 0 for a null handle. The first call lazily resolves the lookups into one sd_alloc of REKHA_GPOS_MAXLOOKUP x 8 = 512 bytes and writes the handle (+592/+600), so it is not thread-safe across a shared handle. 0 also when that walk is refused (a 65th distinct lookup, more than REKHA_GPOS_MAXPAIRS entries walked, or more than REKHA_GPOS_MAXSUB subtables kept); a refused allocation is not cached, so the next query tries again. It never sets a RekhaErrCode: rekha_font_error is untouched by anything in gpos.cyr.
+Answers 1 when the font carries a version-1 GPOS table with at least one `kern` FeatureRecord whose lookups resolve (any lookup type — a feature whose lookups are all types rekha skips still answers 1; `programs/gpos_test.cyr` holds it to that), else 0; 0 for a null handle. The first call lazily resolves the lookups into one sd_alloc of REKHA_GPOS_MAXLOOKUP x 8 = 512 bytes and writes the handle (+592/+600), so it is not thread-safe across a shared handle. 0 also when that walk is refused (a 65th distinct lookup, more than REKHA_GPOS_MAXPAIRS entries walked, or more than REKHA_GPOS_MAXSUB subtables kept); a refused allocation is not cached, so the next query tries again. It never sets a RekhaErrCode: rekha_font_error is untouched by anything in gpos.cyr.
 
-<!-- src/gpos.cyr:329 -->
+<!-- src/gpos.cyr:340 -->
 
 ### `rekha_gpos_kern_pair(font, l, r)`
 
@@ -29,7 +29,7 @@ fn rekha_gpos_kern_pair(font, l, r): i64
 
 The first glyph's XAdvance adjustment for glyph pair (l, r) from GPOS alone, in design (font) units, usually negative. Returns 0 — with NO RekhaErrCode recorded — for a null font, l or r < 0 or > 65535, no GPOS, no `kern` feature, or a pair no PairPos matches, so 0 is indistinguishable from a real kern of zero except via rekha_gpos_kern_present / rekha_kern_source. ⛔ Lookups ACCUMULATE (the sum over every deduplicated `kern`-feature lookup) while within one lookup the FIRST subtable that matches wins; only lookup type 2 (or 9 wrapping a 2) is consulted; Device / VariationIndex deltas are ignored so a variable font answers its default instance; the first query allocates 512 bytes via rekha_gpos_lookups.
 
-<!-- src/gpos.cyr:340 -->
+<!-- src/gpos.cyr:351 -->
 
 ### `rekha_kern_present(font)`
 

@@ -410,13 +410,20 @@ def build_dumper():
     os.makedirs(OUT, exist_ok=True)
     open(DUMPER_SRC, "w").write(DUMPER)
     env = dict(os.environ, CYRIUS_DCE="1")
+    lock = os.path.join(REPO, "cyrius.lock")
+    with open(lock, "rb") as fh:
+        before = fh.read()
     r = subprocess.run(["cyrius", "build", "build/" + DUMPER_NAME + ".cyr", "build/" + DUMPER_NAME],
                        cwd=REPO, capture_output=True, text=True, env=env)
+    with open(lock, "rb") as fh:
+        after = fh.read()
+    if after != before:                 # a build rewrites it; what was there stays, committed or not
+        with open(lock, "wb") as fh:
+            fh.write(before)
     bad = [l for l in (r.stdout + r.stderr).split("\n") if "warning" in l or "undefined function" in l]
     if r.returncode != 0 or bad or not os.path.exists(DUMPER_BIN):
         print(r.stdout, r.stderr)
         sys.exit("dumper build failed")
-    subprocess.run(["git", "checkout", "cyrius.lock"], cwd=REPO, capture_output=True)
     return DUMPER_BIN
 
 

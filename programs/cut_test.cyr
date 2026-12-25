@@ -864,7 +864,7 @@ fn main(): i64 {
     len = woff_build(sf, g_seed, 1);
     ct_refusals("woff", CT_WOFF, len);
     g_brotli = 1;
-    len = w2_build_xform(sf, g_seed, g_desc);
+    len = w2_build_xform(sf, g_seed, g_desc, 0);
     ct_refusals("woff2", CT_WOFF2, len);
     check(g_pool_over, 0);
     sd_alloc_set(0);

@@ -10,8 +10,12 @@ delta applied; vertical from `vhea` / `vmtx` / `VORG` with `VVAR`; the line box 
 
 Three vertical pairs exist — `hhea`'s ascender / descender / lineGap, `OS/2`'s sTypo trio and
 its usWin pair — and rekha reports all three and chooses none: `rekha_use_typo_metrics` is the
-font saying which it means, and the choice is the consumer's. A `0` from any metric reader is
-*unknown*; `rekha_font_error` distinguishes it from a legal zero.
+font saying which it means, and the choice is the consumer's. A `0` from an advance or a left side
+bearing is *unknown* unless `rekha_font_error` answers `REKHA_OK`; every other reader here leaves that slot
+alone, and the probe beside it says whether the table is there ([`errors.md`](errors.md)).
+
+A `hmtx` or `vmtx` whose declared length passes the end of the file is read as far as the file goes, as FreeType
+and HarfBuzz read it (1.2.6; it was absent before). Any other such table is absent.
 
 ## Constants
 
@@ -32,7 +36,7 @@ fn rekha_char_to_glyph(font, cp): i64
 
 Maps Unicode codepoint `cp` to a glyph id through the subtable chosen at open; returns 0 (.notdef) if the handle is 0, cp is outside 0..U+10FFFF (rekha_font_error = REKHA_ERR_OTHER, detail "codepoint"), there is no usable subtable (REKHA_ERR_NO_TABLE, "cmap"), or the mapped id is past 0xFFFF or >= maxp.numGlyphs when maxp is present (REKHA_ERR_BAD_SFNT, "cmap glyph id"; through 1.1.1 a format 12 / 13 id past 0xFFFF read as unmapped); an UNMAPPED character returns 0 with REKHA_OK — .notdef is the right answer, not an error. Clears the error on entry (after the 0-handle check), allocates 0 B. ⚠ Coverage follows the chosen table (format 4 or 2 / 6 / 0 cannot reach past U+FFFF / its range / U+00FF); ⭐ `cmap` formats 2, 8 and 10 are read since 1.2.3, and only in a font with no usable map of another format, so no font that had a map before answers differently; a (3,0) SYMBOL table is retried at U+F000 + cp when cp <= U+00FF misses. A format 4 odd segCountX2 is floored to even, as FreeType does; a format 4 table whose segments overlap with a start or end out of order is looked up linearly in table order, FreeType's UNSORTED rule; a format 12 / 13 table whose groups run backwards or overlap is not chosen (1.1.2). ⛔ One open validates at most 1,048,576 + the `cmap`'s length in groups, segments, format 2 keys and sub-headers, selector records and list entries, over all encoding records together, and a subtable that would pass it is not chosen (1.2.0; formats 0, 6 and 10 have nothing to walk): only a `cmap` whose records share tables to be slow meets it — of 2,173 real faces, none needs more than 3% of it.
 
-<!-- src/cmap.cyr:607 -->
+<!-- src/cmap.cyr:645 -->
 
 ### `rekha_char_variant_to_glyph(font, cp, vs)`
 
@@ -44,7 +48,7 @@ The glyph for the variation sequence `<cp, vs>` — a base character and the var
 
 Returns 0 with a code when `cp` or `vs` is outside 0..U+10FFFF (REKHA_ERR_OTHER, "codepoint" / "variation selector"); when the listed glyph id is >= maxp.numGlyphs, with maxp present (REKHA_ERR_BAD_SFNT, "cmap glyph id"); when the font's format 14 table is malformed (REKHA_ERR_BAD_SFNT, "cmap variation sequences") — it is refused whole at open, on FreeType's rules plus the cap `rekha_char_to_glyph` states, which its selector records and list entries count toward. `rekha_char_to_glyph` is unaffected, and where several (0,5) records exist the first valid table is read; and when the font has neither such a table nor a usable map (REKHA_ERR_NO_TABLE, "cmap"). 0 for a 0 handle. Clears the error on entry (after the 0-handle check), allocates 0 B.
 
-<!-- src/cmap.cyr:648 -->
+<!-- src/cmap.cyr:686 -->
 
 ### `rekha_char_advance(font, cp)`
 
@@ -54,7 +58,7 @@ fn rekha_char_advance(font, cp): i64
 
 Advance width of codepoint `cp` in font DESIGN UNITS, = rekha_advance_width(font, rekha_char_to_glyph(font, cp)); 0 = unknown (and inherits rekha_char_to_glyph's error codes for a bad handle / codepoint / missing cmap — kept past the advance reader's own clear since 1.1.2; the answer is still .notdef's advance). ⚠ An unmapped codepoint resolves to .notdef (gid 0), whose advance is a real metric in most fonts, so missing text still advances by the .notdef box rather than collapsing to zero. Allocates nothing.
 
-<!-- src/cmap.cyr:721 -->
+<!-- src/cmap.cyr:759 -->
 
 ### `rekha_char_advance_px(font, cp, px_size)`
 
@@ -64,7 +68,7 @@ fn rekha_char_advance_px(font, cp, px_size): i64
 
 Advance of `cp` in integer PIXELS at `px_size`, rounded half-up (nearest); = rekha_glyph_advance_px(font, rekha_char_to_glyph(font, cp), px_size), keeping rekha_char_to_glyph's code as rekha_char_advance does (1.1.2). ⚠ Returns 0 when the metric is unknown OR `upem` is 0, so the caller's fallback is a single `== 0` test. ⛔ PER-GLYPH ROUNDING HALVES THE BIAS; IT DOES NOT STOP THE DRIFT — a run built by summing these integers accumulates up to half a pixel per glyph; exact run widths come from summing 16.16 advances (rekha_char_advance_fx) and rounding the pen ONCE. Allocates nothing.
 
-<!-- src/cmap.cyr:754 -->
+<!-- src/cmap.cyr:790 -->
 
 ### `rekha_char_advance_fx(font, cp, px_size)`
 
@@ -74,7 +78,7 @@ fn rekha_char_advance_fx(font, cp, px_size): i64
 
 Advance of `cp` at `px_size` as 16.16 fixed-point pixels; = rekha_glyph_advance_fx(font, rekha_char_to_glyph(font, cp), px_size), keeping rekha_char_to_glyph's code as rekha_char_advance does (1.1.2). 0 = unknown. Allocates 0 B. Sum these and round the pen once for exact run widths (per rekha_char_advance_px's ⛔ note).
 
-<!-- src/cmap.cyr:767 -->
+<!-- src/cmap.cyr:803 -->
 
 ### `rekha_os2_version(font)`
 
@@ -314,7 +318,7 @@ fn rekha_post_version(font): i64
 
 Returns the post table's version as its raw 16.16 Fixed (0x00010000 for 1.0, 0x00020000 for 2.0, 0x00030000 for 3.0), or -1 when font is 0 or the font has no usable table (absent, or shorter than its 32-byte header). Does not allocate and does not set rekha_font_error. ⚠ The version tells a consumer whether glyph names would be present in the table, not whether rekha read any — glyph names are ⛔ not read.
 
-<!-- src/post.cyr:46 -->
+<!-- src/post.cyr:44 -->
 
 ### `rekha_italic_angle(font)`
 
@@ -324,7 +328,7 @@ fn rekha_italic_angle(font): i64
 
 Returns italicAngle as a signed 16.16 Fixed in DEGREES counter-clockwise from vertical, so an oblique face is NEGATIVE (the u32 field is sign-extended: values >= 0x80000000 have 0x100000000 subtracted). Returns 0 when font is 0 or there is no usable post table, which is also what an upright face says — probe with rekha_post_version to tell them apart. Does not allocate and sets no error code. ⚠ No MVAR tag exists for it: an italic angle does not vary.
 
-<!-- src/post.cyr:56 -->
+<!-- src/post.cyr:54 -->
 
 ### `rekha_underline_position(font)`
 
@@ -334,7 +338,7 @@ fn rekha_underline_position(font): i64
 
 Returns underlinePosition in design units: the TOP of the rule relative to the baseline, so normally NEGATIVE. Varies through MVAR's `undo` tag (the i16 field plus rekha_mvar_delta at the current axis position). Returns 0 when font is 0 or there is no usable post table; probe with rekha_post_version first. Does not allocate and sets no error code.
 
-<!-- src/post.cyr:67 -->
+<!-- src/post.cyr:63 -->
 
 ### `rekha_underline_thickness(font)`
 
@@ -344,7 +348,7 @@ fn rekha_underline_thickness(font): i64
 
 Returns underlineThickness in design units. Varies through MVAR's `unds` tag (the i16 field plus rekha_mvar_delta at the current axis position). Returns 0 when font is 0 or there is no usable post table; probe with rekha_post_version first. Does not allocate and sets no error code.
 
-<!-- src/post.cyr:75 -->
+<!-- src/post.cyr:71 -->
 
 ### `rekha_is_fixed_pitch(font)`
 
@@ -354,7 +358,7 @@ fn rekha_is_fixed_pitch(font): i64
 
 Returns 1 when every glyph has the same advance (post.isFixedPitch is non-zero), 0 when not, and -1 when font is 0 or there is no usable post table. ⚠ The field is a u32 and the spec only requires it to be non-zero for monospaced, so any non-zero value is collapsed to 1 rather than passed through. Does not allocate and sets no error code.
 
-<!-- src/post.cyr:85 -->
+<!-- src/post.cyr:81 -->
 
 ### `rekha_num_h_metrics(font)`
 
@@ -364,7 +368,7 @@ fn rekha_num_h_metrics(font): i64
 
 Answers hhea.numberOfHMetrics, how many glyphs carry their own long metric. Returns 0 when the handle is 0 or hhea is absent / shorter than its 36-byte fixed part, which callers must treat as 'no metrics'. Does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:603 -->
+<!-- src/sfnt.cyr:628 -->
 
 ### `rekha_ascender(font)`
 
@@ -374,7 +378,7 @@ fn rekha_ascender(font): i64
 
 Answers hhea.ascender (i16 at hhea+4) in design units. Returns 0 for a 0 handle or an absent / short hhea (hhea_off is non-zero only when the table declares >= 36 B). Does not vary with axes (MVAR has no hhea ascender tag; the sTypo trio in OS/2 is what varies) and does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:615 -->
+<!-- src/sfnt.cyr:655 -->
 
 ### `rekha_descender(font)`
 
@@ -384,7 +388,7 @@ fn rekha_descender(font): i64
 
 Answers hhea.descender (i16 at hhea+6) in design units, SIGNED: ⚠ negative in every well-formed font, deliberately, so `asc - desc + gap` is the line height. Returns 0 for a 0 handle or an absent / short hhea; does not vary with axes and does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:623 -->
+<!-- src/sfnt.cyr:658 -->
 
 ### `rekha_caret_slope_rise(font)`
 
@@ -394,7 +398,7 @@ fn rekha_caret_slope_rise(font): i64
 
 Answers hhea.caretSlopeRise (i16 at hhea+18) plus the MVAR 'hcrs' delta at the current axis position, in design units. ⛔ Rise 1 with run 0 is upright: the pair is a vector, not an angle. Returns 0 for a 0 handle or an absent / short hhea; does not touch rekha_font_error. ⚠ This is hhea's caret, not post's italic angle; the two need not agree.
 
-<!-- src/sfnt.cyr:636 -->
+<!-- src/sfnt.cyr:666 -->
 
 ### `rekha_caret_slope_run(font)`
 
@@ -404,7 +408,7 @@ fn rekha_caret_slope_run(font): i64
 
 Answers hhea.caretSlopeRun (i16 at hhea+20) plus the MVAR 'hcrn' delta, in design units; `run` is the component that carries the lean (0 = upright). Returns 0 for a 0 handle or an absent / short hhea; does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:644 -->
+<!-- src/sfnt.cyr:669 -->
 
 ### `rekha_caret_offset(font)`
 
@@ -414,7 +418,7 @@ fn rekha_caret_offset(font): i64
 
 Answers hhea.caretOffset (i16 at hhea+22) plus the MVAR 'hcof' delta, in design units. Returns 0 for a 0 handle or an absent / short hhea; does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:652 -->
+<!-- src/sfnt.cyr:672 -->
 
 ### `rekha_line_gap(font)`
 
@@ -424,7 +428,7 @@ fn rekha_line_gap(font): i64
 
 Answers hhea.lineGap (i16 at hhea+8) in design units. Returns 0 for a 0 handle or an absent / short hhea; does not vary with axes and does not touch rekha_font_error.
 
-<!-- src/sfnt.cyr:660 -->
+<!-- src/sfnt.cyr:675 -->
 
 ### `rekha_advance_width(font, gid)`
 
@@ -434,7 +438,7 @@ fn rekha_advance_width(font, gid): i64
 
 Answers glyph `gid`'s advance width in DESIGN UNITS, plus the HVAR advance delta for the real gid at the current axis position; clears rekha_font_error on entry. Returns 0 with REKHA_ERR_OTHER "glyph id" for gid < 0, REKHA_ERR_NO_TABLE "hhea" when numberOfHMetrics is 0, REKHA_ERR_NO_TABLE "hmtx" when hmtx is absent, REKHA_ERR_TRUNCATED "hmtx" when the long metric lies past hmtx's DECLARED length; a 0 handle answers 0 with no code, and a legal zero-width advance answers 0 with REKHA_OK. ⛔ 0 is 'unknown', not 'zero-width': do not paint with it. ⛔ gid is clamped at numberOfHMetrics - 1 because the tail shares the last advance (the format, not a guess); a negative varied width is clamped to 0. Design units: scale by rekha_units_per_em or use rekha_glyph_advance_px / _fx.
 
-<!-- src/sfnt.cyr:681 -->
+<!-- src/sfnt.cyr:691 -->
 
 ### `rekha_left_side_bearing(font, gid)`
 
@@ -444,7 +448,7 @@ fn rekha_left_side_bearing(font, gid): i64
 
 Answers glyph `gid`'s left side bearing in DESIGN UNITS plus the HVAR lsb-map delta (0.8.2); clears rekha_font_error on entry and refuses like rekha_advance_width: REKHA_ERR_OTHER "glyph id" for gid < 0 or at or past maxp.numGlyphs (no bearing there, only hmtx's padding — since 1.1.2; the advance's last-metric clamp has no bearing counterpart), REKHA_ERR_NO_TABLE "hhea" / "hmtx", REKHA_ERR_TRUNCATED "hmtx" when the bearing lies past hmtx's declared length or gid > 65535 (no face holds it; a gid near 2^62 overflowed the offset through 1.1.1); a legal 0 answers REKHA_OK. ⛔ Tail rule is the format's: a gid at or past numberOfHMetrics reads `hmtx + numberOfHMetrics * 4 + (gid - numberOfHMetrics) * 2`. ⚠ Both glyf loaders place an outline by the bearing WITHOUT the lsb delta, as FreeType does (src/sfnt.cyr rekha_lsb_raw; the unhinted one since 1.2.2, which placed it by no bearing before), so on a variation instance with an lsb map this metric and the outline's leftmost point differ by the delta (pinned in docs/development/roadmap.md).
 
-<!-- src/sfnt.cyr:721 -->
+<!-- src/sfnt.cyr:731 -->
 
 ### `rekha_glyph_advance_px(font, gid, px_size)`
 
@@ -454,7 +458,7 @@ fn rekha_glyph_advance_px(font, gid, px_size): i64
 
 Answers glyph `gid`'s advance in whole PIXELS at `px_size`, rounded half-up: `(adv * px_size + upem / 2) / upem`. Returns 0 = unknown when upem <= 0 or the advance is <= 0; the advance path clears and may set rekha_font_error (via rekha_advance_width), but the upem <= 0 refusal returns before that and sets no code. Allocates 0 B. ⚠ Per-glyph rounded pixels drift when summed; accumulate rekha_glyph_advance_fx instead.
 
-<!-- src/sfnt.cyr:759 -->
+<!-- src/sfnt.cyr:769 -->
 
 ### `rekha_glyph_advance_fx(font, gid, px_size)`
 
@@ -462,9 +466,9 @@ Answers glyph `gid`'s advance in whole PIXELS at `px_size`, rounded half-up: `(a
 fn rekha_glyph_advance_fx(font, gid, px_size): i64
 ```
 
-Answers glyph `gid`'s advance at `px_size` as 16.16 fixed-point pixels: `(adv * px_size * 65536 + upem / 2) / upem`. Returns 0 = unknown when upem <= 0 or the advance is <= 0 (same code behaviour as rekha_glyph_advance_px). adv <= 65535, so the product fits i64 for any px_size below 2^31. Sum these into the pen and round once when placing a glyph; the run width is then exact to 1/65536 px per glyph. Allocates 0 B.
+Answers glyph `gid`'s advance at `px_size` as 16.16 fixed-point pixels: `(adv * px_size * 65536 + upem / 2) / upem`. Returns 0 = unknown when upem <= 0 or the advance is <= 0 (same code behaviour as rekha_glyph_advance_px). An advance is a u16 plus an `HVAR` delta of at most 2^20, so the product fits i64 for any px_size below 2^26. Sum these into the pen and round once when placing a glyph; the run width is then exact to 1/65536 px per glyph. Allocates 0 B.
 
-<!-- src/sfnt.cyr:773 -->
+<!-- src/sfnt.cyr:783 -->
 
 ### `rekha_vhea_present(font)`
 
@@ -554,7 +558,7 @@ fn rekha_advance_height(font, gid): i64
 
 `gid`'s advance height in design units (vmtx advanceHeight u16 plus the VVAR advance-map delta, clamped so a negative result returns 0). Returns 0 when the font is null, gid < 0, there is no vhea, numOfLongVerMetrics is 0, vmtx is absent or zero-length, or the record lies past vmtx's length. ⚠ Like hmtx, a gid past numOfLongVerMetrics SHARES the last advance (the format's own rule) while VVAR's delta still applies to the real gid. No RekhaErrCode; no allocation.
 
-<!-- src/vert.cyr:169 -->
+<!-- src/vert.cyr:146 -->
 
 ### `rekha_top_side_bearing(font, gid)`
 
@@ -564,7 +568,7 @@ fn rekha_top_side_bearing(font, gid): i64
 
 `gid`'s top side bearing in design units (i16 from vmtx's long record for gid < numOfLongVerMetrics, else from the bare i16 tail at nvm * 4 + (gid - nvm) * 2, plus the VVAR tsb-map delta — none when VVAR has no tsb map: only the advance map may be implicit, 1.1.2). Returns 0 when the font is null, gid < 0, > 65535 or at or past maxp.numGlyphs (since 1.1.2), there is no vhea or vmtx, numOfLongVerMetrics is 0, or the 2-byte read would pass vmtx's length. ⛔ The tail past numOfLongVerMetrics is a BARE i16 array, not a continuation of the 4-byte records. No RekhaErrCode; no allocation.
 
-<!-- src/vert.cyr:187 -->
+<!-- src/vert.cyr:164 -->
 
 ### `rekha_vorg_present(font)`
 
@@ -574,7 +578,7 @@ fn rekha_vorg_present(font): i64
 
 Answers 1 when the font carries a VORG table whose major version is 1 and length >= 8 (recorded at open), else 0; 0 for a null font. ⛔ rekha does NOT derive a vertical origin when the font states none, so this is the question to ask before rekha_vert_origin_y. No RekhaErrCode; no allocation.
 
-<!-- src/vert.cyr:212 -->
+<!-- src/vert.cyr:189 -->
 
 ### `rekha_vert_origin_y(font, gid)`
 
@@ -584,7 +588,7 @@ fn rekha_vert_origin_y(font, gid): i64
 
 The y the pen sits at before drawing `gid` in a vertical run, in design units: VORG's per-glyph vertOriginY found by binary search over the sorted (glyphIndex, vertOriginY) records, else VORG's defaultVertOriginY, plus the VVAR vOrg-map delta (none when VVAR has no vOrg map, 1.1.2). ⛔ Returns 0 when the font carries no VORG (rekha does NOT derive one from the bounding box and the top side bearing) or gid < 0; a 0 is also a legitimate origin, so ask rekha_vorg_present first. A record array that overruns the table falls back to the default. No RekhaErrCode; no allocation.
 
-<!-- src/vert.cyr:222 -->
+<!-- src/vert.cyr:199 -->
 
 ### `rekha_glyph_advance_height_px(font, gid, px_size)`
 
@@ -594,7 +598,7 @@ fn rekha_glyph_advance_height_px(font, gid, px_size): i64
 
 `gid`'s advance height in whole pixels at `px_size`: (h * px_size + upem / 2) / upem, rounded half up, from rekha_advance_height and rekha_units_per_em. Returns 0 when unitsPerEm <= 0 or the design-unit advance height is <= 0 (so every refusal of rekha_advance_height propagates as 0). No RekhaErrCode; no allocation.
 
-<!-- src/vert.cyr:255 -->
+<!-- src/vert.cyr:232 -->
 
 ### `rekha_glyph_advance_height_fx(font, gid, px_size)`
 
@@ -604,4 +608,4 @@ fn rekha_glyph_advance_height_fx(font, gid, px_size): i64
 
 `gid`'s advance height at `px_size` in 16.16 fixed point: (h * px_size * 65536 + upem / 2) / upem, rounded half up, from rekha_advance_height and rekha_units_per_em. Returns 0 when unitsPerEm <= 0 or the design-unit advance height is <= 0. No RekhaErrCode; no allocation.
 
-<!-- src/vert.cyr:264 -->
+<!-- src/vert.cyr:241 -->

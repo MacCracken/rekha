@@ -5,9 +5,7 @@
 # gives the STRIKEOUT pair (0.6.1) and this gives the underline; a consumer that has one and
 # invents the other draws two rules of different weights.
 #
-# ⭐ AND THEY ARE THE LAST TWO MVAR TAGS WITH NOWHERE TO LAND. `unds` and `undo` target exactly
-# these two fields, so with 0.6.4 every tag in MVAR that names a table rekha reads now lands on it.
-# What is left of MVAR after this is the `vhea` tags, which are the vertical-metrics item.
+# ⭐ MVAR's `unds` and `undo` target exactly these two fields.
 #
 # Table layout. ⚠ THE HEADER IS 32 BYTES IN EVERY VERSION and carries everything below; the
 # versions differ only in what follows it.
@@ -57,9 +55,7 @@ public fn rekha_italic_angle(font): i64 {
     if (font == 0) { return 0; }
     var t = load64(font + 536);
     if (t == 0) { return 0; }
-    var v = rekha_rd_u32(load64(font), t + 4);
-    if (v >= 0x80000000) { v = v - 0x100000000; }
-    return v;
+    return rekha_rd_i32(load64(font), t + 4);
 }
 
 # @public — where the underline sits, in design units: the TOP of the rule, relative to the

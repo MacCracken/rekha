@@ -44,6 +44,7 @@
 #     with no glyf, or whose numberOfHMetrics does not fit its own glyph count;
 #   - a transformed hmtx over a loca shorter than numGlyphs + 1 entries, which its bearings are read
 #     back through (1.1.2 audit: through 1.1.1 a short null-transformed loca was read past its end);
+#   - in a collection, a table no face names;
 #   - an indexFormat 0 whose reconstructed glyf needs an offset past 65535 x 2;
 #   - a metadata or private block that does not lie inside `length`.
 # ⚠ `totalSfntSize` is NOT a gate. The spec says so twice and means it: a reconstructed glyf may be
@@ -53,18 +54,22 @@
 #
 # ⚠ WHAT THE REBUILT FONT IS NOT. A reconstructed glyf is NOT byte-identical to the one the encoder
 # started from, and the spec is explicit that it cannot be: several encodings of one outline are
-# valid. rekha's is deterministic and plain — one flag byte per point, no REPEAT run-length — so a
-# rebuilt glyf is typically LARGER than the original while drawing the identical outline. Checksums
+# valid. rekha's is deterministic and short: every delta in its shortest form, equal flags in REPEAT runs.
+# ⛔ That keeps it inside the short loca the encoder chose by the size of its own glyf. Through 1.2.5 rekha
+# wrote a flag byte per point, and a glyf just under 131,072 bytes was rebuilt past what its loca could hold:
+# the whole font refused, the first 620 glyphs of FontAwesome 4 for one. ⚠ It is not the shortest possible (a
+# delta in a longer form can join two runs of flags), so a glyf packed harder still, within a few bytes of the
+# limit, is refused yet. None of 268 short-loca web fonts grew. FreeType writes such a loca wrapped. Checksums
 # are RECOMPUTED (spec 5 MUST), head.checkSumAdjustment included; nothing is carried over.
 #
 # ⚠ ALLOCATION: two, where WOFF 1.0 needed one, and the second is unavoidable — the inflated table
 # data must exist somewhere before it can be reconstructed. rekha_font_open_woff2 takes
 # sd_alloc(inflated block) + sd_alloc(SFNT) + the RekhaFont, and the block is scratch that is never
-# freed (rekha's seam has no free). So is the decoder's own scratch: each of the four steps builds
+# freed (rekha's seam has no free). So is the decoder's own scratch: each of the three steps builds
 # its parse context (rekha_w2_ctx: 80 B + 72 B per table + a 32 B face record + an index of 8 B per
-# table; a collection's is 32 B per face and a 65,536 B index), and two 160 B GST blocks. MEASURED
-# for the embedded face, null transform: 21 blocks, 828,994 B (1.1.2 audit; this header named only
-# the first three through 1.1.1). Open a WOFF2 once, outside a per-frame hook.
+# table; a collection's is 32 B per face and a 65,536 B index), and one 160 B GST block. MEASURED
+# for the embedded face, null transform: 16 blocks, 827,218 B (four steps, 21 blocks through 1.2.5).
+# Open a WOFF2 once, outside a per-frame hook.
 
 var REKHA_WOFF2_SIG       = 0x774F4632;   # 'wOF2'
 var REKHA_WOFF2_HDR_LEN   = 48;
@@ -391,9 +396,6 @@ fn rekha_w2_block_size(ents, n): i64 {
 # ================================================================
 
 var REKHA_W2_GST     = 160;
-# Components in one composite glyph. The spec sets no limit; glyf.cyr's own loader stops at 128
-# contours, and a composite past this is refused rather than walked.
-var REKHA_W2_MAXCOMP = 256;
 
 # Bit `i` of the packed bit array at `base`, MSB-first within each byte (spec 5.1: "glyph number 0
 # corresponds to the most significant bit of the first byte").
@@ -535,16 +537,43 @@ fn rekha_w2_gst_init(td, goff, glen, st): i64 {
     return ng;
 }
 
+# The output flag of a point that moves (dx, dy): on-curve (bit 7 of the transformed flag `fl` is "off-curve"),
+# then for each axis the byte form with its sign, or "same" for no move. `ovl` is OVERLAP_SIMPLE or 0.
+fn rekha_w2_oflag(fl, dx, dy, ovl): i64 {
+    var of = ovl;
+    if ((fl & 128) == 0) { of = of | 1; }
+    if (dx == 0) { of = of | 16; }
+    elif (dx >= 0 - 255 && dx <= 255) {
+        of = of | 2;
+        if (dx > 0) { of = of | 16; }
+    }
+    if (dy == 0) { return of | 32; }
+    if (dy >= 0 - 255 && dy <= 255) {
+        of = of | 4;
+        if (dy > 0) { of = of | 32; }
+    }
+    return of;
+}
+
+# One delta as its flag says: a byte's magnitude, an i16, or nothing. Returns the cursor past it.
+fn rekha_w2_delta(dst, p, d): i64 {
+    if (d == 0) { return p; }
+    if (d < 0 - 255 || d > 255) {
+        rekha_wr_u16(dst, p, d);
+        return p + 2;
+    }
+    if (d < 0) { d = 0 - d; }
+    store8(dst + p, d);
+    return p + 1;
+}
+
 # Rebuild one SIMPLE glyph (nc > 0) at `at` in `dst`. Returns its byte length, or 0 - 1 on refusal.
 # `dst == 0` sizes only — the substream cursors advance identically either way, which is what lets
 # the whole table be measured and then written by the same code.
 #
-# The output is the ordinary TrueType glyph record: header, endPtsOfContours, instructions, one flag
-# byte per point, then the x and then the y deltas.
-# ⚠ ONE FLAG BYTE PER POINT — rekha does not emit the REPEAT run-length form. The spec is explicit
-# that several encodings of an outline are valid and that a decoder's output need not match the
-# encoder's input, so this is a legal reconstruction that draws the identical outline; it is simply
-# a plainer one, and typically a larger one, than the font the encoder started from.
+# The output is the ordinary TrueType glyph record: header, endPtsOfContours, instructions, the flags
+# with equal neighbours in REPEAT runs, then the x and then the y deltas. ⚠ Both passes take a point's flag
+# from rekha_w2_oflag and count runs alike, or what was measured is not what is written.
 fn rekha_w2_simple(st, td, gid, nc, explicit, dst, at): i64 {
     var scratch = st + 136;
 
@@ -556,10 +585,8 @@ fn rekha_w2_simple(st, td, gid, nc, explicit, dst, at): i64 {
         if (q < 0) { return 0 - 1; }
         store64(st + 16, q);
         var cpts = load64(scratch);
-        # ⛔ A contour of zero points would make endPt repeat the previous one (or be -1 on the first
-        # contour), and glyf.cyr refuses a glyph whose endPts do not strictly increase — so a table
-        # rekha would rebuild into something it could not then load is refused here instead.
-        if (cpts == 0) { return 0 - 1; }
+        # A contour of no points repeats the endPt before it, or is 65535 as the first, and glyf.cyr refuses
+        # that glyph for it, as in any other container. Through 1.2.5 the whole font was refused here.
         np = np + cpts;
         if (np > 65535) { return 0 - 1; }
         if (dst != 0) { rekha_wr_u16(dst, at + 10 + j * 2, np - 1); }
@@ -578,6 +605,14 @@ fn rekha_w2_simple(st, td, gid, nc, explicit, dst, at): i64 {
     var ymax = 0;
     var xb = 0;
     var yb = 0;
+    var fb = 0;                                      # flag bytes
+    # OVERLAP_SIMPLE (bit 6) rides on the FIRST flag byte of the glyph, and only when the
+    # optional bitmap is present; without it the spec requires every such flag to be zero.
+    var ovl = 0;
+    if (load64(st + 120) >= 0) { ovl = rekha_w2_bit(td, load64(st + 120), gid) << 6; }
+    var ov = ovl;
+    var last = 0 - 1;                                # the flag before, and how often it has repeated
+    var rep = 0;
     var i = 0;
     while (i < np) {
         var flp = load64(st + 32);
@@ -615,6 +650,16 @@ fn rekha_w2_simple(st, td, gid, nc, explicit, dst, at): i64 {
         if (dy != 0) {
             if (dy >= 0 - 255 && dy <= 255) { yb = yb + 1; } else { yb = yb + 2; }
         }
+        var of = rekha_w2_oflag(fl, dx, dy, ov);
+        ov = 0;
+        if (of == last && rep < 255) {
+            rep = rep + 1;
+            if (rep == 1) { fb = fb + 1; }           # the count's byte
+        } else {
+            fb = fb + 1;
+            last = of;
+            rep = 0;
+        }
         i = i + 1;
     }
 
@@ -646,7 +691,7 @@ fn rekha_w2_simple(st, td, gid, nc, explicit, dst, at): i64 {
     }
 
     var flags_at = at + 10 + nc * 2 + 2 + ilen;
-    var total = flags_at + np + xb + yb - at;
+    var total = flags_at + fb + xb + yb - at;
     if (dst == 0) { return total; }
 
     # 5. Write. The header and endPts (step 1) are already in place.
@@ -658,14 +703,13 @@ fn rekha_w2_simple(st, td, gid, nc, explicit, dst, at): i64 {
     rekha_wr_u16(dst, at + 10 + nc * 2, ilen);
     if (ilen > 0) { memcpy(dst + at + 12 + nc * 2, td + ip, ilen); }
 
-    var ovl = load64(st + 120);
     var fp = flags_at;
-    var xp = flags_at + np;
+    var xp = flags_at + fb;
     var yp = xp + xb;
     store64(st + 32, fl0);
     store64(st + 48, gl0);
-    x = 0;
-    y = 0;
+    last = 0 - 1;
+    rep = 0;
     i = 0;
     while (i < np) {
         var fl2 = load8(td + load64(st + 32));
@@ -674,52 +718,23 @@ fn rekha_w2_simple(st, td, gid, nc, explicit, dst, at): i64 {
         store64(st + 48, q4);
         var dx2 = load64(scratch);
         var dy2 = load64(scratch + 8);
-        # Flag bit 7 of the TRANSFORMED flag is "off-curve"; bit 0 of the OUTPUT flag is "on-curve".
-        var of = 0;
-        if ((fl2 & 128) == 0) { of = 1; }
-        if (dx2 == 0) {
-            of = of | 16;
+        xp = rekha_w2_delta(dst, xp, dx2);
+        yp = rekha_w2_delta(dst, yp, dy2);
+        var of2 = rekha_w2_oflag(fl2, dx2, dy2, ovl);
+        ovl = 0;
+        if (of2 == last && rep < 255) {
+            rep = rep + 1;
+            if (rep == 1) {                          # the flag already written is the run's
+                store8(dst + fp - 1, of2 | 8);
+                fp = fp + 1;
+            }
+            store8(dst + fp - 1, rep);
         } else {
-            if (dx2 >= 0 - 255 && dx2 <= 255) {
-                of = of | 2;
-                if (dx2 > 0) {
-                    of = of | 16;
-                    store8(dst + xp, dx2);
-                } else {
-                    store8(dst + xp, 0 - dx2);
-                }
-                xp = xp + 1;
-            } else {
-                rekha_wr_u16(dst, xp, dx2);
-                xp = xp + 2;
-            }
+            store8(dst + fp, of2);
+            fp = fp + 1;
+            last = of2;
+            rep = 0;
         }
-        if (dy2 == 0) {
-            of = of | 32;
-        } else {
-            if (dy2 >= 0 - 255 && dy2 <= 255) {
-                of = of | 4;
-                if (dy2 > 0) {
-                    of = of | 32;
-                    store8(dst + yp, dy2);
-                } else {
-                    store8(dst + yp, 0 - dy2);
-                }
-                yp = yp + 1;
-            } else {
-                rekha_wr_u16(dst, yp, dy2);
-                yp = yp + 2;
-            }
-        }
-        # OVERLAP_SIMPLE (bit 6) rides on the FIRST flag byte of the glyph, and only when the
-        # optional bitmap is present; without it the spec requires every such flag to be zero.
-        if (i == 0) {
-            if (ovl >= 0) {
-                if (rekha_w2_bit(td, ovl, gid) != 0) { of = of | 64; }
-            }
-        }
-        store8(dst + fp, of);
-        fp = fp + 1;
         i = i + 1;
     }
     store64(st + 48, gl_after);
@@ -744,23 +759,22 @@ fn rekha_w2_composite(st, td, explicit, dst, at): i64 {
     var cend = load64(st + 72);
     var have_instr = 0;
     var more = 1;
-    var ncomp = 0;
     while (more != 0) {
         if (cp + 2 > cend) { return 0 - 1; }
         var cf = rekha_rd_u16(td, cp);
         cp = cp + 2;
         var argb = 2;
         if ((cf & 1) != 0) { argb = 4; }             # ARG_1_AND_2_ARE_WORDS
+        # ⛔ The FIRST of the three that is set, as every glyf reader takes them (rekha_comp_record, FreeType,
+        # google/woff2). Through 1.2.5 the last won here, and a record with two of them lost its place.
         var trb = 0;
-        if ((cf & 8) != 0) { trb = 2; }              # WE_HAVE_A_SCALE
-        if ((cf & 64) != 0) { trb = 4; }             # WE_HAVE_AN_X_AND_Y_SCALE
         if ((cf & 128) != 0) { trb = 8; }            # WE_HAVE_A_TWO_BY_TWO
+        if ((cf & 64) != 0) { trb = 4; }             # WE_HAVE_AN_X_AND_Y_SCALE
+        if ((cf & 8) != 0) { trb = 2; }              # WE_HAVE_A_SCALE
         if (cp + 2 + argb + trb > cend) { return 0 - 1; }
         cp = cp + 2 + argb + trb;                    # glyphIndex + args + optional transform
         if ((cf & 256) != 0) { have_instr = 1; }     # WE_HAVE_INSTRUCTIONS
-        more = cf & 32;                              # MORE_COMPONENTS
-        ncomp = ncomp + 1;
-        if (ncomp > REKHA_W2_MAXCOMP) { return 0 - 1; }
+        more = cf & 32;                              # MORE_COMPONENTS; the stream's end bounds the walk
     }
     var clen = cp - cp0;
     store64(st + 64, cp);
@@ -1551,6 +1565,7 @@ public fn rekha_woff2_inflate(buf, len, td, cap): i64 {
 # rebuilt size is a property of its point data, and the spec says the origLength beside it "should
 # be treated only as a reference". The measuring pass is the same code that writes.
 public fn rekha_woff2_sfnt_size(buf, len, td, tdlen): i64 {
+    if (td == 0) { return 0; }
     var ctx = rekha_w2_ctx(buf, len);
     if (ctx == 0) { return 0; }
     if (rekha_w2_block_size(load64(ctx + 16), load64(ctx)) != tdlen) { return 0; }
@@ -1565,6 +1580,7 @@ public fn rekha_woff2_sfnt_size(buf, len, td, tdlen): i64 {
 # ⭐ A 'ttcf' WOFF2 rebuilds to a real .ttc — a TTC header, one offset table per face and ONE copy of
 # each shared table — which rekha_font_open_index then opens face by face (0.4.8).
 public fn rekha_woff2_decode(buf, len, td, tdlen, dst, cap): i64 {
+    if (td == 0) { return 0; }
     var ctx = rekha_w2_ctx(buf, len);
     if (ctx == 0) { return 0; }
     if (rekha_w2_block_size(load64(ctx + 16), load64(ctx)) != tdlen) { return 0; }
@@ -1593,11 +1609,17 @@ public fn rekha_font_open_woff2_index(buf, len, index): i64 {
     var td = sd_alloc(tdlen);
     if (td == 0) { return 0; }
     if (rekha_woff2_inflate(buf, len, td, tdlen) != tdlen) { return 0; }
-    var size = rekha_woff2_sfnt_size(buf, len, td, tdlen);
+    # rekha_woff2_sfnt_size and rekha_woff2_decode in one (1.2.6): called one after the other, as they were,
+    # each lays the font out, which was a tenth of every open
+    var ctx = rekha_w2_ctx(buf, len);
+    if (ctx == 0) { return 0; }
+    var st = sd_alloc(REKHA_W2_GST);
+    if (st == 0) { return 0; }
+    var size = rekha_w2_layout(ctx, td, tdlen, st);
     if (size == 0) { return 0; }
     var dst = sd_alloc(size);
     if (dst == 0) { return 0; }
-    if (rekha_woff2_decode(buf, len, td, tdlen, dst, size) != size) { return 0; }
+    if (rekha_w2_write(ctx, td, st, dst, size) != size) { return 0; }
     return rekha_font_open_index(dst, size, index);
 }
 

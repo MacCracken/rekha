@@ -30,9 +30,9 @@
 #   +94 usMaxContext u16
 #     — versions 2, 3 and 4 end at 96; version 5 adds two u16 and ends at 100 —
 #
-# ⚠ EVERY READER IS GATED ON THE DECLARED LENGTH, not on the version number, because the two can
-# disagree and the length is what bounds the bytes. A v4 table truncated to 80 bytes answers for
-# usWinDescent and returns 0 for sxHeight, rather than reading someone else's table.
+# ⚠ EVERY READER IS GATED ON THE DECLARED LENGTH, because it can disagree with the version number and
+# the length is what bounds the bytes; sxHeight and sCapHeight want version 2 besides. A v4 table
+# truncated to 80 bytes answers for usWinDescent and returns 0 for sxHeight, rather than reading someone else's table.
 # ⚠ 0 IS "THE FONT DID NOT SAY", not a measured zero, for every accessor here. `rekha_os2_version`
 # returns -1 when the table is absent and is the probe to use before trusting a 0.
 

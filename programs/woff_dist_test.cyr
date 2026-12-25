@@ -158,6 +158,7 @@ fn main(): i64 {
         var ok = "woff_dist_test: PASS (bundle compiles, opens a WOFF, WOFF2 folded in, SFNT + font on the seam)\n";
         syscall(1, 1, ok, strlen(ok));
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

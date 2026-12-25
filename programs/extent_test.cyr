@@ -276,6 +276,8 @@ fn t_find(buf): i64 {
     var c: i64[1];
     store64(&c, 77);
     check(rekha_find_table_len(f, TAG_POST, &c), 0);    # absent tag
+    check(rekha_find_table_len(f, REKHA_TAG_LOCA, 0), 280);     # the length not wanted (1.2.6: it faulted)
+    check(rekha_find_table_len(0, REKHA_TAG_LOCA, 0), 0);
     check(load64(&c), 0);                               # ...and len_out is reset, not left at 77
     store64(&c, 77);
     check(rekha_find_table_len(0, REKHA_TAG_HEAD, &c), 0);
@@ -482,6 +484,38 @@ fn t_hmtx(buf): i64 {
     f = rekha_font_open(buf, FONT_LEN);
     check(rekha_find_table(f, REKHA_TAG_HMTX), 266);
     check(rekha_advance_width(f, 0), 0);
+
+    # ⛔ a file that ends inside hmtx holds the metrics it holds (1.2.6; FreeType's and HarfBuzz's rule for this
+    # table and vmtx). Through 1.2.5 the table was absent, and with it every advance.
+    slot(buf, 3, REKHA_TAG_HMTX, 266, 14);
+    f = rekha_font_open(buf, 266 + 12);
+    check(rekha_advance_width(f, 0), 500);
+    check(rekha_advance_width(f, 3), 750);
+    check(rekha_left_side_bearing(f, 2), 7);
+    check(rekha_left_side_bearing(f, 3), 0);
+    check(rekha_font_error(f), REKHA_ERR_TRUNCATED);
+    check(rekha_find_table(f, REKHA_TAG_HMTX), 0);      # the table reader still says what the entry says
+    f = rekha_font_open(buf, 266 + 11);
+    check(rekha_advance_width(f, 1), 250);
+    check(rekha_advance_width(f, 2), 0);
+    check(rekha_font_error(f), REKHA_ERR_TRUNCATED);
+    # whole metrics only, as FreeType cuts it; and with none of them, or a place past the file, no table
+    var hl: i64[1];
+    check(rekha_find_metrics(f, REKHA_TAG_HMTX, &hl), 266);
+    check(load64(&hl), 8);
+    f = rekha_font_open(buf, 266 + 4);
+    check(rekha_find_metrics(f, REKHA_TAG_HMTX, &hl), 266);
+    check(load64(&hl), 4);
+    check(rekha_advance_width(f, 0), 500);
+    var cut = 3;
+    while (cut >= 0 - 1) {
+        f = rekha_font_open(buf, 266 + cut);
+        check(rekha_find_metrics(f, REKHA_TAG_HMTX, &hl), 0);
+        check(load64(&hl), 0);
+        check(rekha_advance_width(f, 0), 0);
+        check(rekha_font_error(f), REKHA_ERR_NO_TABLE);
+        cut = cut - 1;
+    }
 
     # hhea claims gid 3 has a long metric; hmtx (14 B) holds only 3.5 of them
     build(buf, 0);
@@ -798,6 +832,7 @@ fn main(): i64 {
         var bad = "extent_test: FAIL\n";
         syscall(1, 2, bad, strlen(bad));
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

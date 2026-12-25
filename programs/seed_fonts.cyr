@@ -817,7 +817,7 @@ fn seed_tt(dst): i64 {
     store64(&lo + 24, g_sbn - g0);                     # 2: words and bytes, off-curve points
     hw16(0xFFFF); w16(0); w16(0); w16(700); w16(300);
     hw16(0x0022); hw16(1); w8(0); w8(0);                 # [1] at (0, 0)
-    hw16(0x0109); hw16(2); w16(300); w16(50); w16(0x2000);   # [2] at (300, 50), scale 0.5, instructions
+    hw16(0x010B); hw16(2); w16(300); w16(50); w16(0x2000);   # [2] at (300, 50), scale 0.5, instructions
     hw16(3); w8(0xB0); w8(0); w8(0x2F); w8(0);
     store64(&lo + 32, g_sbn - g0);                     # 3: offset, scale, instructions
     hw16(0xFFFF); w16(0); w16(0); w16(400); w16(300);
@@ -1399,8 +1399,9 @@ fn face_table(s, tag, want_len): i64 {
 }
 
 # glyf / loca transformed, and hmtx too — every left side bearing first made its glyph's xMin, which
-# is what the hmtx transform requires (programs/woff2_test.cyr, hmtx_align)
-fn w2_build_xform(s, out, desc): i64 {
+# is what the hmtx transform requires (programs/woff2_test.cyr, hmtx_align). `plain` 1 leaves glyf and loca as
+# they are (transform 3): the bearings are then read out of glyf records nothing has checked
+fn w2_build_xform(s, out, desc, plain): i64 {
     var n = rekha_rd_u16(s, 4);
     var glyf_off = face_table(s, MT_TAG_GLYF, 0);
     var loca_off = face_table(s, MT_TAG_LOCA, 0);
@@ -1439,11 +1440,14 @@ fn w2_build_xform(s, out, desc): i64 {
         var xf = 0;
         var dlen = olen;
         var src = s + off;
-        if (tag == MT_TAG_GLYF) {
+        if (plain != 0) {
+            if (tag == MT_TAG_GLYF || tag == MT_TAG_LOCA) { xf = 3; }
+        } elif (tag == MT_TAG_GLYF) {
             dlen = gxlen;
             src = g_gx;
+        } elif (tag == MT_TAG_LOCA) {
+            dlen = 0;
         }
-        if (tag == MT_TAG_LOCA) { dlen = 0; }
         if (tag == MT_TAG_HMTX) {
             xf = 1;
             dlen = hxlen;

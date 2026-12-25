@@ -198,11 +198,7 @@ public fn rekha_stat_value_pairs(font, i): i64 {
     return 1;
 }
 
-fn rekha_stat_fixed(font, at): i64 {
-    var x = rekha_rd_u32(load64(font), at);
-    if (x >= 0x80000000) { x = x - 0x100000000; }
-    return x;
-}
+fn rekha_stat_fixed(font, at): i64 { return rekha_rd_i32(load64(font), at); }
 
 # @public — pair `k` of axis value `i`: which design axis it is about. -1 when out of range.
 public fn rekha_stat_value_axis(font, i, k): i64 {

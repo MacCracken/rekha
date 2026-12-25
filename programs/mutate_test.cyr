@@ -5,7 +5,7 @@
 # not carry had never been mutated — CFF and CFF2 charstrings and their DICTs and INDEXes, the
 # variation tables (fvar, avar, gvar, HVAR, MVAR and the ItemVariationStore), GPOS and legacy kern,
 # name / post / OS/2, the hinting tables' programs, and both web containers, the inputs most likely
-# to arrive off a network. Eight seeds, each built in code (programs/seed_fonts.cyr):
+# to arrive off a network. Nine seeds, each built in code (programs/seed_fonts.cyr):
 #
 #   cff     an 'OTTO' face: hint operators, every curve operator, local and global subroutines,
 #           all four flexes, seac, a width; legacy kern, name, post, OS/2
@@ -20,13 +20,15 @@
 #   woff    the gvar face in WOFF 1.0, its tables stored
 #   woffz   the same, zlib-compressed by sankoch
 #   woff2x  the gvar face in WOFF2 with glyf / loca AND hmtx transformed, in a stored Brotli stream
+#   woff2h  the gvar face in WOFF2 with only hmtx transformed: its bearings come out of the font's own
+#           glyf and loca, through offsets no transform has vouched for (1.2.6)
 #   woff2z  the cff face in WOFF2 (null transforms), Brotli-compressed by sankoch
 #
 # Each mutant is swept under sentinel A and sentinel B (programs/hb_harness.cyr) — at the axes'
 # default, minimum and maximum for a variable seed — and must digest equal, decode only valid
 # outlines and stay inside the stated work bounds; the seed is restored after every mutant and its
 # digest re-checked at the end. The seeds are fixed, so the run is deterministic: 1,000 mutants a
-# seed, about 5 s.
+# seed, some 200 billion instructions in all.
 #
 # ⭐ WHAT IT SEES THAT THE FACE LOOP COULD NOT: a 64-byte sentinel GAP after every table of an SFNT
 # seed (mt_gaps), so a read past a table's declared end shows; a 64-byte sentinel gap after every
@@ -184,16 +186,21 @@ fn mt_diff(kind, len): i64 {
 }
 
 # A digest of what the seed draws, from the global allocator: every glyph's points and its advance.
-# Two containers of one face digest equal; the mutation loop is never measured by it.
+# Two containers of one face digest equal; the mutation loop is never measured by it. ⛔ Every glyph must load, and
+# hint where there are programs: through 1.2.5 the seed's one composite with a program was refused as it stood, and
+# a thousand mutants of it covered nothing.
 fn mt_draws(kind, buf, len): i64 {
     sd_alloc_set(0);
     var f = mt_open(kind, buf, len);
     var h = 0xcbf29ce484222325;
     if (f != 0) {
         var ng = rekha_glyph_count(f);
+        var hc = rekha_hint_ctx(f, 16);
         var gid = 0;
         while (gid < ng) {
             var o = rekha_load_glyph(f, gid);
+            check(rekha_font_error(f), REKHA_OK);
+            if (hc != 0) { check(rekha_hint_glyph(hc, gid), 1); }
             var np = rekha_outline_n_points(o);
             h = (h ^ np) * 0x100000001b3;
             var i = 0;
@@ -470,13 +477,18 @@ fn main(): i64 {
     check(mt_draws(MT_WOFF, g_seed, lw), dtt);
     mt_loop("woffz", MT_WOFF, lw, 1);
     g_brotli = 0;
-    var lw3 = w2_build_xform(sf, g_seed, g_desc);
+    var lw3 = w2_build_xform(sf, g_seed, g_desc, 0);
     g_sec = "seeds";
     check(lw3 > 0, 1);
     # ⚠ against the SFNT as w2_build_xform left it: every bearing is its glyph's xMin now, and a
     # bearing places the outline (1.2.2), so the seed's own drawing is no longer this font's
     check(mt_draws(MT_WOFF2, g_seed, lw3), mt_draws(MT_SFNT, sf, ltt));
     mt_loop("woff2x", MT_WOFF2, lw3, some);
+    lw3 = w2_build_xform(sf, g_seed, g_desc, 1);
+    g_sec = "seeds";
+    check(lw3 > 0, 1);
+    check(mt_draws(MT_WOFF2, g_seed, lw3), mt_draws(MT_SFNT, sf, ltt));
+    mt_loop("woff2h", MT_WOFF2, lw3, some);
     g_brotli = 1;
     var lcff2 = seed_cff(sf);
     var lw2 = w2_build_null(sf, g_seed, g_desc);
@@ -492,7 +504,7 @@ fn main(): i64 {
     fmt_int_fd(1, g_n);
     hb_puts(1, " checks\n");
     if (g_fails == 0) {
-        hb_puts(1, "mutate_test: PASS (four SFNT fonts and four containers; sentinel differential)\n");
+        hb_puts(1, "mutate_test: PASS (four SFNT fonts and five containers; sentinel differential)\n");
     } else {
         hb_puts(2, "mutate_test: FAIL\n");
     }

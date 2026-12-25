@@ -32,16 +32,17 @@
 include "lib/string.cyr"
 
 # sadish — the 2D vector rasterizer rekha emits glyph paths into (dep).
-# rekha is sadish's first consumer. src/ calls sd_path_* and sd_asr (glyf.cyr)
-# and the sd_alloc seam (sfnt.cyr, glyf.cyr, gvar.cyr, hint.cyr); sd_canvas_* is
-# test-only (programs/path_test.cyr) — rekha emits paths, not canvas ops.
+# rekha is sadish's first consumer. src/ calls sd_path_*, sd_asr, sd_abs and the
+# sd_alloc seam, and scripts/api_surface.py lists every outside name it may call;
+# sd_canvas_* is test-only (programs/path_test.cyr) — rekha emits paths, not canvas ops.
 include "lib/sadish.cyr"
 
 # ================================================================
 # rekha domain modules — flat, dependency order.
 # error.cyr depends on nothing in rekha, and nothing in rekha calls it.
 # sfnt.cyr (big-endian byte readers + the RekhaFont SFNT handle + the
-# table cache) depends on neither; glyf.cyr (glyph-outline load + the
+# table cache) calls forward into the modules whose tables an open resolves and
+# whose deltas its readers add; glyf.cyr (glyph-outline load + the
 # rekha->sadish path-verb seam) sits atop sfnt.cyr; cmap.cyr uses both.
 # ⚠ error.cyr stays FIRST for the enum every later module names. (Through 0.6.7 it also held
 # rekha_err_new, the first sd_alloc call in code order — the site that decided how a build
@@ -57,7 +58,7 @@ include "src/cff.cyr"
 # charstrings themselves go through cff.cyr's interpreter in its CFF2 dialect. Order matters.
 include "src/cff2.cyr"
 # var.cyr reads fvar / avar and turns axis settings into the region scalars cff2.cyr's `blend`
-# weights its deltas by. It follows cff.cyr, whose fixed-point helpers and readers it uses.
+# weights its deltas by.
 include "src/var.cyr"
 # gvar.cyr applies a variable font's TrueType outline deltas, at the axis settings var.cyr holds.
 # It follows var.cyr (whose tent maths and axis state it shares) and glyf.cyr calls into it.
@@ -67,10 +68,10 @@ include "src/gvar.cyr"
 # sfnt.cyr's advance and hhea readers call forward into it.
 include "src/hvar.cyr"
 # os2.cyr reads the metrics a font INTENDS, each field taking its MVAR delta, so it follows
-# hvar.cyr. Nothing calls into it: its accessors are leaves of the public surface.
+# hvar.cyr. hint.cyr takes its line box for a face with no vmtx.
 include "src/os2.cyr"
 # name.cyr decodes the `name` table to UTF-8 in a caller's buffer. It depends on nothing but
-# sfnt.cyr's readers; var.cyr calls forward into it for an axis's nameID.
+# sfnt.cyr's readers.
 include "src/name.cyr"
 # stat.cyr reads the style attributes a family is ordered and named by. It names ids in the
 # `name` table and depends on nothing else, so it follows name.cyr.
@@ -89,5 +90,6 @@ include "src/gpos.cyr"
 include "src/kern.cyr"
 # hint.cyr is the TrueType bytecode interpreter: cvt / fpgm / prep / gasp, and the machine that
 # runs them. It uses var.cyr's axis state for GETVARIATION and sfnt.cyr's readers for everything
-# else, and nothing calls into it — a consumer asks for an interpreter or does not.
+# else. cff.cyr has it find its tables at open and var.cyr has it drop a size whose axes moved;
+# nothing runs a program until a consumer asks for a context.
 include "src/hint.cyr"

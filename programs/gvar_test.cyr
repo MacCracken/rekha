@@ -65,6 +65,10 @@ var o_shortlen = 0;     # declare gvar 20 bytes long; the offsets and data still
 var o_hint = 0;         # maxp 1.0 and a 4-byte cvt, so rekha_hint_ctx takes the face (no programs)
 var o_noshared = 0;     # 1 = no SHARED_POINT_NUMBERS: T1 / T3 then name no points at all
 var o_gvaxes2 = 0;      # 1 = gvar.axisCount 2 where fvar has 1
+var o_pastpt = 0;       # 1 = T2's second point number is 200, past the glyph's twelve
+var o_cutlast = 0;      # 1 = T3 declares one byte fewer than its deltas take
+var o_longlast = 0;     # 1 = T3 declares more bytes than the record has left
+var o_tworec = 0;       # n > 0 = glyph 1's record is two bytes, saying n - 1 tuples
 var o_backoff = 0;      # 1 = glyph 0's offset 2 above glyph 1's: the array runs backwards
 
 var g_glyf = 0;
@@ -149,6 +153,7 @@ fn put_gvar(at): i64 {
     store8(FB + d2 + 1, 1);                             # a run of two, byte deltas
     store8(FB + d2 + 2, 0);
     store8(FB + d2 + 3, 2);                             # cumulative: 0, then 0 + 2
+    if (o_pastpt != 0) { store8(FB + d2 + 3, 200); }
     store8(FB + d2 + 4, 1);                             # two x deltas
     store8(FB + d2 + 5, 246);                           # -10
     store8(FB + d2 + 6, 10);
@@ -169,7 +174,7 @@ fn put_gvar(at): i64 {
     i = 0;
     while (i < 8) { store8(FB + d3 + 14 + i, 2); i = i + 1; }
     var l3 = 26;
-    pu16(t3, l3);
+    pu16(t3, l3 - o_cutlast + o_longlast * 2);
     pu16(t3 + 2, 49152);                                # EMBEDDED_PEAK | INTERMEDIATE_REGION
     pu16(t3 + 4, 8192);                                 # peak +0.5
     pu16(t3 + 6, 0);                                    # start 0
@@ -179,6 +184,10 @@ fn put_gvar(at): i64 {
     if (total % 2 != 0) {                               # short offsets store the length HALVED
         store8(FB + g + total, 0);
         total = total + 1;
+    }
+    if (o_tworec != 0) {
+        pu16(g, o_tworec - 1);
+        total = 2;
     }
     if (o_longoff != 0) {
         pu32(at + 20, 0);
@@ -364,6 +373,10 @@ fn opts_reset(): i64 {
     o_noshared = 0;
     o_gvaxes2 = 0;
     o_backoff = 0;
+    o_pastpt = 0;
+    o_cutlast = 0;
+    o_longlast = 0;
+    o_tworec = 0;
     return 0;
 }
 
@@ -385,6 +398,15 @@ fn pt(k, x, y): i64 {
     check(load64(rekha_outline_xs(g_o) + k * 8), x);
     check(load64(rekha_outline_ys(g_o) + k * 8), y);
     return 0;
+}
+
+# an empty outline, and the glyph's own record named as the reason
+fn expect_bad(): i64 {
+    g_o = rekha_load_glyph(g_f, 1);
+    check(g_o != 0, 1);
+    check(rekha_outline_n_points(g_o), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    return check(detail_is(rekha_font_error_detail(g_f), "gvar"), 1);
 }
 
 # the untouched box, for the cases where nothing may move
@@ -466,38 +488,89 @@ fn t_intermediate(): i64 {
     opts_reset();
     openf();
     # T3's region is (0, +0.5, +1.0). At +0.25 it is a quarter of the way up: 0.5 of the way from
-    # 0 to its peak, so scalar 0.5 -> +0.5 / +1.0, which rounds half up to +1 / +1.
-    # T1's own tent (0, +1, +1) gives 0.25 there: +2.5 / +5 -> +3 / +5.
+    # 0 to its peak, so scalar 0.5 -> +0.5 / +1.0. T1's own tent (0, +1, +1) gives 0.25 there: +2.5 / +5.
+    # ⛔ The sum is rounded, once: 2.5 + 0.5 is 3. Through 1.2.5 each was, to 3 and 1 (1.2.6).
     check(rekha_var_set_axis(g_f, 0, 525 * 65536), 1);
     check(rekha_var_coord(g_f, 0), 16384);
     check(load1(), 8);
-    pt(0, 4, 6);                                        # (3 + 1, 5 + 1)
-    pt(5, 304, 6);
+    pt(0, 3, 6);
+    pt(5, 303, 6);
     # at +0.75 T3 is on the way DOWN its tent: (1 - 0.75) / (1 - 0.5) = 0.5 again
     check(rekha_var_set_axis(g_f, 0, 775 * 65536), 1);
     check(load1(), 8);
-    # T1 at 0.75 gives (7.5, 15) -> (8, 15) half up; T3 at 0.5 gives (0.5, 1.0) -> (1, 1).
-    pt(0, 9, 16);
+    # T1 at 0.75 gives (7.5, 15), T3 at 0.5 gives (0.5, 1.0): (8, 16)
+    pt(0, 8, 16);
     return 0;
 }
 
-# ── E) refusals: every one leaves the outline at its default, never half varied ──────────
+# ── E) refusals: a table that is not read varies nothing; a glyph's own bad record empties the glyph ──
 fn t_refuse(): i64 {
     g_group = "E refusals";
     var mode = 0;
-    while (mode < 4) {
+    while (mode < 3) {
         opts_reset();
         if (mode == 0) { o_nogvar = 1; }
         if (mode == 1) { o_badver = 1; }
-        if (mode == 2) { o_badshared = 1; }
-        if (mode == 3) { o_nofvar = 1; }
+        if (mode == 2) { o_nofvar = 1; }
         openf();
         check(g_f != 0, 1);                             # the font still opens
-        if (mode != 3) { check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1); }
+        if (mode != 2) { check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1); }
         else { check(rekha_var_set_axis(g_f, 0, 900 * 65536), 0); }
         expect_default();                               # and draws exactly as stored
         mode = mode + 1;
     }
+    # ⛔ a record that is broken: drawn at its default with REKHA_OK through 1.2.5, one regular letter in a
+    # bold line and nothing to say so (1.2.6). At the default location it is not read.
+    mode = 0;
+    while (mode < 2) {
+        opts_reset();
+        o_hint = 1;
+        if (mode == 0) { o_badshared = 1; } else { o_cutlast = 1; }
+        openf();
+        expect_default();
+        check(rekha_var_set_axis(g_f, 0, 650 * 65536), 1);
+        expect_bad();
+        var hc = rekha_hint_ctx(g_f, 16);
+        check(rekha_hint_glyph(hc, 1), 0);
+        check(rekha_hint_error(hc), REKHA_ERR_BAD_GLYF);
+        check(detail_is(rekha_hint_error_detail(hc), "gvar"), 1);
+        check(rekha_var_reset(g_f), 1);
+        expect_default();
+        mode = mode + 1;
+    }
+    # ⭐ but a tuple that does not apply here is not read, and neither is what it says of its length: at the axis
+    # minimum T2 alone moves the glyph, as FreeType and HarfBuzz have it, and at the maximum T3 is off too
+    opts_reset();
+    o_longlast = 1;
+    openf();
+    check(rekha_var_set_axis(g_f, 0, 100 * 65536), 1);
+    check(load1(), 8);
+    pt(0, 0 - 10, 0); pt(1, 100 + 10, 0); pt(4, 200, 0);
+    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+    check(load1(), 8);
+    pt(0, 10, 20);
+    check(rekha_var_set_axis(g_f, 0, 650 * 65536), 1);
+    expect_bad();
+    # a record of two bytes that says "no tuple" is whole; one that says there is one is not
+    opts_reset();
+    o_tworec = 1;
+    openf();
+    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+    expect_default();
+    check(rekha_font_error(g_f), REKHA_OK);
+    opts_reset();
+    o_tworec = 2;
+    openf();
+    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+    expect_bad();
+    # ⭐ a point number past the glyph's is no fault: passed over WITH its delta. T2 then names point 0
+    # alone, by -10, and its contour follows. Through 1.2.5 the glyph lost every tuple.
+    opts_reset();
+    o_pastpt = 1;
+    openf();
+    check(rekha_var_set_axis(g_f, 0, 100 * 65536), 1);
+    check(load1(), 8);
+    pt(0, 0 - 10, 0); pt(1, 90, 0); pt(2, 90, 100); pt(3, 0 - 10, 100); pt(4, 200, 0); pt(7, 200, 100);
     # 32-bit glyph offsets describe the same table and must give the same outline
     opts_reset();
     o_longoff = 1;
@@ -565,16 +638,19 @@ fn t_audit(): i64 {
     opts_reset();
     openf();
     check(load64(g_f + 336) != 0, 1);                   # control
-    # ⛔ a refusal AFTER an applied tuple leaves the DEFAULT outline, never TA alone
+    # ⛔ a refusal AFTER an applied tuple never leaves TA alone: the glyph is refused (1.2.6; it drew the
+    # default instance through 1.2.5), and the arrays handed to the apply are as they were
     opts_reset();
     o_pair = 1;
     o_badsecond = 1;
     openf();
-    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
     expect_default();
-    check(rekha_gvar_apply(g_f, 1, rekha_outline_xs(g_o), rekha_outline_ys(g_o), 8, 2,
-        rekha_outline_end_pts(g_o)), 0);
-    check(load64(rekha_outline_xs(g_o)), 0);             # ...and the apply left it untouched
+    var kept = g_o;
+    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+    expect_bad();
+    check(rekha_gvar_apply(g_f, 1, rekha_outline_xs(kept), rekha_outline_ys(kept), 8, 2,
+        rekha_outline_end_pts(kept)), 0 - 3);
+    check(load64(rekha_outline_xs(kept)), 0);
     # ⛔ a gvar declared 20 bytes long: its offsets and deltas lie past the TABLE, so nothing varies
     opts_reset();
     o_shortlen = 1;
@@ -710,6 +786,7 @@ fn t_guard(): i64 {
 var w_np1 = 0;
 var w_np2 = 0;
 var w_ntup = 0;
+var w_names = 0;        # n > 0 = the shared list names point 0 that many times over, instead of once
 
 fn put_big(at, np): i64 {
     pu16(at, 1);
@@ -727,6 +804,7 @@ fn put_big(at, np): i64 {
 
 # One glyph's variation data: w_ntup tuples of +1 x on point 0 at peak +1.0. Returns its length.
 fn put_work_data(g): i64 {
+    if (w_names > 0) { return put_named_data(g); }
     var hdrs = 4 + w_ntup * 4;
     pu16(g, 0x8000 | w_ntup);                           # SHARED_POINT_NUMBERS
     pu16(g + 2, hdrs);
@@ -747,6 +825,48 @@ fn put_work_data(g): i64 {
         store8(FB + d + 1, 1);
         store8(FB + d + 2, 0x80);                       # y: one zero delta
         d = d + 3;
+        t = t + 1;
+    }
+    return d - g;
+}
+
+# The same with a shared list that names point 0 w_names times: +1 x under the first, 0 under the others.
+fn put_named_data(g): i64 {
+    var hdrs = 4 + w_ntup * 4;
+    pu16(g, 0x8000 | w_ntup);
+    pu16(g + 2, hdrs);
+    var d = g + hdrs;
+    pu16(d, 0x8000 | w_names);                          # two count bytes, then runs of zero steps
+    d = d + 2;
+    var left = w_names;
+    while (left > 0) {
+        var n = left;
+        if (n > 128) { n = 128; }
+        store8(FB + d, n - 1);
+        memset(FB + d + 1, 0, n);
+        d = d + 1 + n;
+        left = left - n;
+    }
+    var t = 0;
+    while (t < w_ntup) {
+        var at = d;
+        store8(FB + d, 0);                              # x: +1, then zeros by the 64
+        store8(FB + d + 1, 1);
+        d = d + 2;
+        var axis = 1;
+        while (axis >= 0) {
+            left = w_names - axis;
+            while (left > 0) {
+                var z = left;
+                if (z > 64) { z = 64; }
+                store8(FB + d, 0x80 | (z - 1));
+                d = d + 1;
+                left = left - z;
+            }
+            axis = axis - 1;
+        }
+        pu16(g + 4 + t * 4, d - at);
+        pu16(g + 4 + t * 4 + 2, 0);
         t = t + 1;
     }
     return d - g;
@@ -860,28 +980,59 @@ fn work_load(gid, np, x0): i64 {
     return 0;
 }
 
+# What the last load left of its gvar budget.
+fn gvar_left(): i64 { return load64(load64(g_f + 344) + REKHA_GVAR_SCRATCH * REKHA_GVAR_UNITS); }
+
 fn t_work(): i64 {
     g_group = "E3 gvar work budget";
-    # ⭐ the largest glyph at the tuple cap spends the WHOLE budget (512 x 4,100) and still loads:
-    # a glyph that varies alone is never refused. Again, and the budget is the load's, not the face's.
-    work_open(4096, 1, 512);
-    work_load(1, 4096, 513);                            # 1 + 512 x +1
-    work_load(1, 4096, 513);
-    # ⛔ three 1,364-point children at 512 tuples: 512 x 3 x 1,368 passes > 512 x 4,100, so the
+    # ⭐ the largest glyph under 519 tuples spends all the budget but 3,549 (519 x 4,101 of 512 x 4,164) and
+    # still loads. Again, and the budget is the load's, not the face's.
+    work_open(4096, 1, 519);
+    work_load(1, 4096, 520);                            # 1 + 519 x +1
+    work_load(1, 4096, 520);
+    # one tuple more is past it: OOM, by name
+    work_open(4096, 4, 520);
+    g_o = rekha_load_glyph(g_f, 1);
+    check(rekha_outline_n_points(g_o), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_OOM);
+    check(detail_is(rekha_font_error_detail(g_f), "gvar budget"), 1);
+    # ⛔ ...and it is the work that is limited, not the tuples: a glyph with 4,000 of them varies. Through 1.2.5
+    # the 513th made it draw the default instance, with REKHA_OK (1.2.6)
+    work_open(4, 4, 4000);
+    work_load(1, 4, 4001);
+    # ...each of them one unit for the axis, applied or not, and one for each of the 8 points: 36,000 of it
+    check(gvar_left(), REKHA_GVAR_MAXWORK - 36000);
+    check(rekha_var_set_axis(g_f, 0, 100 * 65536), 1);
+    work_load(1, 4, 1);
+    check(gvar_left(), REKHA_GVAR_MAXWORK - 4000);
+    # ⛔ and a list that names more numbers than the glyph has points is charged for what it names (1.2.6): 4,100
+    # times point 0 of a square, under 519 tuples, is the largest glyph's work, and under 520 past the budget. For
+    # a unit a point 540 KB of font took 77 s a load
+    w_names = 4100;
+    work_open(4, 4, 519);
+    work_load(1, 4, 520);
+    check(gvar_left(), 3549);
+    work_open(4, 4, 520);
+    g_o = rekha_load_glyph(g_f, 1);
+    check(rekha_outline_n_points(g_o), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_OOM);
+    check(detail_is(rekha_font_error_detail(g_f), "gvar budget"), 1);
+    w_names = 0;
+    # ⛔ three 1,364-point children at 520 tuples: 520 x 3 x 1,369 is past 512 x 4,164, so the
     # composite is refused OOM "gvar budget" in the third child. Through 1.1.1 a composite
     # multiplied the per-glyph work by its children (262 ms for 12 KB, 1.1.2 audit).
-    work_open(1364, 1360, 512);
-    work_load(1, 1364, 513);
+    work_open(1364, 1360, 520);
+    work_load(1, 1364, 521);
     g_o = rekha_load_glyph(g_f, 3);
     check(g_o != 0, 1);                                 # an EMPTY outline, not OOM's 0
     if (g_o != 0) { check(rekha_outline_n_points(g_o), 0); }
     check(rekha_font_error(g_f), REKHA_ERR_OOM);
     check(detail_is(rekha_font_error_detail(g_f), "gvar budget"), 1);
-    work_load(1, 1364, 513);                            # the next load starts with a full budget
-    # control: 1,360 points a child, 512 x 3 x 1,364 = 2,095,104 fits
-    work_load(4, 4080, 513);
+    work_load(1, 1364, 521);                            # the next load starts with a full budget
+    # control: 1,360 points a child, 520 x 3 x 1,365 = 2,129,400 fits
+    work_load(4, 4080, 521);
     if (rekha_outline_n_points(g_o) == 4080) {
-        check(load64(rekha_outline_xs(g_o) + 2720 * 8), 513);   # the third child varied too
+        check(load64(rekha_outline_xs(g_o) + 2720 * 8), 521);   # the third child varied too
     }
     # the hinted loader keeps the same budget, per load
     var hc = rekha_hint_ctx(g_f, 16);
@@ -913,6 +1064,7 @@ fn main(): i64 {
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

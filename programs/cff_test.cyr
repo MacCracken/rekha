@@ -8,7 +8,8 @@
 # refusals; group E cubic emission to sadish verbs + a fill; group F exact allocation; group G an A/B
 # guard differential over every cut of the CFF table and a seeded mutation loop over its bytes;
 # group H the cases mutation testing asked for; group I `seac`; group J the upem-scaled readers; group M every
-# DICT number form, CID table, charset and charstring at its edges.
+# DICT number form, CID table, charset and charstring at its edges; group N the 1.2.6 audit's: the hint
+# state of a seac's accent, the arithmetic operators, the operators nobody defines, a CID font's matrices.
 # The same decoder was checked against an independent Python reference on all 405 CFF faces of the dev
 # host (CHANGELOG 0.4.2); this suite is what CI can run.
 # Exit code = failed checks; each failure prints its number, group, got and want.
@@ -290,7 +291,10 @@ var o_charset = 0;
 var g_sids = 0;         # i64[ng]: the SID of each glyph, index 1..ng-1 (glyph 0 is always .notdef)
 var o_upem = 1000;      # head.unitsPerEm, which the FontMatrix is folded with
 var o_fmtx = 0;         # 1 = put the g_fm bytes in the Top DICT (a FontMatrix, or a broken one); 2 = as its last
-var o_fdmtx = 0;        # 1 = put them in FD 0's Font DICT instead (CID; rekha must refuse)
+var o_fdmtx = 0;        # CID: put the g_fd bytes in FD 0's Font DICT (1), FD 1's (2) or both (3)
+var g_fd = 0;
+var g_fdn = 0;
+var g_fd1_at = 0;       # where FD 1's Font DICT starts
 # 1.1.2 audit, a malformed DICT: 1 CharStrings with two operands · 2 CharStrings twice · 3 a REAL
 # CharStrings offset · 4 Subrs with three operands · 5 (CID) a ROS with two operands
 var o_dictbad = 0;
@@ -394,21 +398,26 @@ fn build(cs, gs, ls, ls1): i64 {
         # FDArray: two Font DICTs, each Private (size, offset)
         fdarray = p;
         var fdm = 0;
-        if (o_fdmtx != 0) { fdm = g_fmn; }
+        var fdm1 = 0;
+        if ((o_fdmtx & 1) != 0) { fdm = g_fdn; }
+        if ((o_fdmtx & 2) != 0) { fdm1 = g_fdn; }
         put_u16(FB, p, 2);
         store8(FB + p + 2, 1);
         store8(FB + p + 3, 1);
         store8(FB + p + 4, 12 + fdm);
-        store8(FB + p + 5, 23 + fdm);
+        store8(FB + p + 5, 23 + fdm + fdm1);
         var fd0 = p + 6;
-        if (fdm != 0) { memcpy(FB + fd0, g_fm, fdm); }
+        if (fdm != 0) { memcpy(FB + fd0, g_fd, fdm); }
         d_int(FB, fd0 + fdm, psz);
         d_int(FB, fd0 + fdm + 5, priv0 - cff);
         store8(FB + fd0 + fdm + 10, 18);
-        d_int(FB, fd0 + fdm + 11, psz);
-        d_int(FB, fd0 + fdm + 16, priv1 - cff);
-        store8(FB + fd0 + fdm + 21, 18);
-        p = fd0 + fdm + 22;
+        g_fd1_at = fd0 + fdm + 11;
+        if (fdm1 != 0) { memcpy(FB + g_fd1_at, g_fd, fdm1); }
+        var fd1p = g_fd1_at + fdm1;
+        d_int(FB, fd1p, psz);
+        d_int(FB, fd1p + 5, priv1 - cff);
+        store8(FB + fd1p + 10, 18);
+        p = fd1p + 11;
         fdselect = p;
         if (o_cid == 3) {                               # gid 0..1 -> FD 0, gid 2.. -> FD 1
             store8(FB + p, 3);
@@ -773,8 +782,8 @@ fn glyphs_b(): i64 {
     # reason it did not state (glyph 34 is B8, itself a refusal), which is exactly the sort of green
     # that hides a change. Group I is where seac is tested properly, both ways.
     cs_reset(); cs_n(0); cs_n(0); cs_n(128); cs_n(66); cs_op(14); tab_add(cs);
-    # B1 an arithmetic operator (12 10 add)
-    cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_n(1); cs_n(2); cs_op12(10); cs_op(14); tab_add(cs);
+    # B1 random (12 23): the one arithmetic operator no two readers would agree on
+    cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_op12(23); cs_n(2); cs_op(5); cs_op(14); tab_add(cs);
     # B2 49 arguments. ⛔ THIS MUST STAY REFUSED NOW THAT CFF2 IS 513 (0.5.0). The ceiling became
     # dialect-specific — REKHA_CFF_MAXSTACK 48 here, REKHA_CFF2_MAXSTACK 513 for a CFF2 charstring,
     # which needs the room for `blend`. 48 is CFF's OWN limit and a CFF pushing a 49th operand is
@@ -811,8 +820,8 @@ fn glyphs_b(): i64 {
         cs_op(5);
     }
     cs_op(14); tab_add(cs);
-    # B10 reserved operator 2
-    cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_op(2); cs_op(14); tab_add(cs);
+    # B10 add with one operand (it was reserved operator 2 until 1.2.6, which is ignored: group N)
+    cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_n(1); cs_op12(10); cs_op(14); tab_add(cs);
     # B11 a hintmask whose mask byte runs past the charstring
     cs_reset(); cs_n(1); cs_n(2); cs_op(1); cs_op(19); tab_add(cs);
     # B12 callsubr past the Subrs INDEX
@@ -1763,18 +1772,16 @@ fn t_fontmatrix(): i64 {
     check(load(0), 2);
     pt(1, 100, 0 - 200, 1);
 
-    # ⛔ ABSENT MEANS 0.001, NOT "whatever head says". At upem 2048 with no FontMatrix the CFF
-    # default puts 1000 charstring units in the em, so a 100-unit step is 100 x 2048 / 1000 = 204.8
-    # design units — 205 half up. Through 0.5.0 rekha answered 100, which is the file's head
-    # disagreeing with its own CFF and rekha silently siding with head.
+    # ⛔ ABSENT MEANS head's OWN UNITS (1.2.6): 100 is 100 at any upem, as FreeType, HarfBuzz and fontTools
+    # draw it. From 0.5.1 to 1.2.5 the CFF default of 0.001 was applied, and this point was (205, 410).
     opts_reset();
     o_upem = 2048;
     check(k_build() != 0, 1);
     check(rekha_units_per_em(g_f), 2048);
     check(load(0), 2);
-    pt(1, 205, 410, 1);
+    pt(1, 100, 200, 1);
 
-    # and at upem 1000 the same absent matrix IS the identity, which is why nothing else moved
+    # and at upem 1000, where the two readings meet
     opts_reset();
     check(k_build() != 0, 1);
     check(load(0), 2);
@@ -1832,21 +1839,7 @@ fn t_fontmatrix(): i64 {
     check(k_build() != 0, 1);
     empty(0);
 
-    # ⛔ A CID FONT WITH A PER-FONT-DICT FontMatrix. TN 5176 multiplies it with the Top DICT's, so
-    # honouring only one of the two would scale that subfont wrong — the very failure this group
-    # exists to end. Refused rather than half-applied.
-    opts_reset();
-    o_cid = 3;
-    o_fdmtx = 1;
-    fm_reset();
-    fm_exp(0, 1, 0 - 3); fm_exp(0, 0, 0); fm_exp(0, 0, 0); fm_exp(0, 1, 0 - 3); fm_exp(0, 0, 0);
-    fm_exp(0, 0, 0);
-    fm_op();
-    check(k_build() != 0, 1);
-    check(rekha_units_per_em(g_f), 1000);
-    empty(0);
-
-    # ...and the same CID font WITHOUT it still draws, so the refusal is the matrix and not the font
+    # a CID font with no matrix anywhere (group N has the ones that carry some)
     opts_reset();
     o_cid = 3;
     check(k_build() != 0, 1);
@@ -2130,7 +2123,7 @@ fn t_edges(): i64 {
     m_move("1E1C2F", "1E1C30FF1EE1C30F", 0, 0);        # 1E-30 is nothing
     m_bad("8B1E1B1000FF");                             # a four-digit exponent
     m_bad("8B1E1B18FF");                               # 1E18: past what 16.16 holds
-    m_bad("8B1E1000000005C11F");                       # ten digits that are not zeros
+    m_move("1E1C2F", "8B1E1000000005C11F", 0, 1);       # a tenth digit is dropped (1.2.6), whatever it is
     m_bad("8BF800");                                   # 364 em
     m_bad("FC008B");
     m_bad("8BFF");                                     # 255 is no operand in a DICT
@@ -2249,8 +2242,233 @@ fn t_edges(): i64 {
     return 0;
 }
 
+# ================================================================
+# N) 1.2.6 audit
+# ================================================================
+# The bytes `s` (hex pairs) onto the charstring.
+fn cs_hex(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var hi = load8(s + i) - 48;
+        var lo = load8(s + i + 1) - 48;
+        if (hi > 9) { hi = hi - 7; }
+        if (lo > 9) { lo = lo - 7; }
+        cs_b(hi * 16 + lo);
+        i = i + 2;
+    }
+    return 0;
+}
+
+var g_n_cs = 0;
+var g_n_want = 0;       # i64[64 x 3]: the point count and the last point each glyph draws; -1 = refused
+fn n_glyph(s, np, x, y): i64 {
+    var k = tab_count(g_n_cs);
+    cs_reset(); cs_hex(s); tab_add(g_n_cs);
+    store64(g_n_want + k * 24, np);
+    store64(g_n_want + k * 24 + 8, x);
+    store64(g_n_want + k * 24 + 16, y);
+    return k;
+}
+
+fn n_check(): i64 {
+    var k = 0;
+    while (k < tab_count(g_n_cs)) {
+        var np = load64(g_n_want + k * 24);
+        if (np < 0) {
+            empty(k);
+            check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+        } else {
+            check(load(k), np);
+            check(rekha_font_error(g_f), REKHA_OK);
+            if (np > 0 && rekha_outline_n_points(g_o) == np) {
+                pt(np - 1, load64(g_n_want + k * 24 + 8), load64(g_n_want + k * 24 + 16), 1);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# A CID font under Top DICT matrix `top` and Font DICT matrix `fd` (hex, "" = none), the latter in the Font
+# DICTs `which` names. The line's end, or refused when `x` is -1. `at` / `v` patch FD 1's DICT first.
+fn n_cid(upem, top, fd, which, at, v, x, y): i64 {
+    opts_reset();
+    o_cid = 3;
+    o_upem = upem;
+    fm_reset();
+    fm_hex(fd);
+    memcpy(g_fd, g_fm, g_fmn);
+    g_fdn = g_fmn;
+    o_fdmtx = which;
+    fm_reset();
+    if (load8(top) != 0) { o_fmtx = 1; fm_hex(top); }
+    check(k_build() != 0, 1);
+    if (at >= 0) {
+        store8(FB + g_fd1_at + at, v);
+        m_reopen();
+    }
+    if (x < 0) {
+        check(load64(g_f + 176), 0);
+        return empty(0);
+    }
+    check(load(0), 2);
+    return pt(1, x, y, 1);
+}
+
+fn t_audit126(): i64 {
+    g_group = "N 1.2.6 audit";
+    # ⛔ A SEAC'S ACCENT HAS ITS OWN STEM LIST. From 1.1.2 to 1.2.5 the base's moveto left the mask in force:
+    # the accent's stems were not counted, so its mask byte was refused (stems of its own at the mask) or
+    # run as an operator (0x0E is endchar: an accent of nothing).
+    g_n_cs = tab_new();
+    n_glyph("0E", 0, 0, 0);
+    n_glyph("8B8B15908B050E", 2, 5, 0);                  # 1 the base: a moveto, a line
+    n_glyph("8C8D018C8D130E8C8D158E8B050E", 2, 4, 2);    # 2 hstem, stems at a hintmask, mask 0E, moveto, line
+    n_glyph("EFF75CCCCD0E", 4, 104, 202);                # 3 the seac of the two, at (100, 200)
+    n_glyph("8C8D01140E8C8D158E8B050E", 2, 4, 2);        # 4 the same with a cntrmask and no stems of its own
+    store64(g_sidb + 8, 34); store64(g_sidb + 16, 35); store64(g_sidb + 24, 36); store64(g_sidb + 32, 37);
+    opts_reset();
+    o_charset = 10;
+    g_sids = g_sidb;
+    build(g_n_cs, tab_new(), tab_new(), 0);
+    m_reopen();
+    n_check();
+    put_u16(FB, g_font_len - 6, 37);                     # and glyph 4 as the accent: it takes glyph 2's SID
+    put_u16(FB, g_font_len - 2, 35);
+    m_reopen();
+    check(load(3), 4);
+    pt(3, 104, 202, 1);
+
+    # nor a cell the base put, the accent's: 7 in cell 20, which the accent gets and has as 0
+    g_n_cs = tab_new();
+    n_glyph("0E", 0, 0, 0);
+    n_glyph("8B8B15" + "929F0C14" + "908B050E", 2, 5, 0);
+    n_glyph("8B8B15" + "9F0C15" + "8C050E", 2, 0, 1);
+    n_glyph("EFF75CCCCD0E", 4, 100, 201);
+    opts_reset();
+    o_charset = 10;
+    g_sids = g_sidb;
+    build(g_n_cs, tab_new(), tab_new(), 0);
+    m_reopen();
+    n_check();
+
+    # ── the arithmetic, storage and conditional operators: 0 0 rmoveto, a program, rlineto, endchar ──
+    # each compared with FreeType 2.14.3, bar the partial roll (scratch fuzz of 2,915 programs, CHANGELOG)
+    g_n_cs = tab_new();
+    n_glyph("8B8B15" + "8B8D0C03" + "8D8C0C03" + "050E", 2, 0, 1);            # 0 and
+    n_glyph("8B8B15" + "8B8B0C04" + "8B8C0C04" + "050E", 2, 0, 1);            # 1 or
+    n_glyph("8B8B15" + "8B0C05" + "900C05" + "050E", 2, 1, 0);                # 2 not
+    n_glyph("8B8B15" + "810C09" + "950C09" + "050E", 2, 10, 10);              # 3 abs
+    n_glyph("8B8B15" + "95890C0A" + "8D8E0C0B" + "050E", 2, 8, 0 - 1);        # 4 add, sub
+    n_glyph("8B8B15" + "BD890C0C" + "918F0C0C" + "050E", 2, 0 - 25, 2);       # 5 div: 50 / -2, 6 / 4 = 1.5 rounds to 2
+    n_glyph("8B8B15" + "BD8B0C0C" + "0C1290" + "8B050E", 2, 5, 0);            # 6 a division by 0 is a number, dropped
+    n_glyph("8B8B15" + "900C0E" + "8E8E0C0F" + "050E", 2, 0 - 5, 1);          # 7 neg, eq
+    n_glyph("8B8B15" + "8C8D8E0C12" + "050E", 2, 1, 2);                     # 8 drop
+    # 9 put 7 in 31, get it, get what nobody put
+    n_glyph("8B8B15" + "92AA0C14" + "AA0C15" + "8C0C15" + "050E", 2, 7, 0);
+    n_glyph("8B8B15" + "92AB0C14" + "95AB0C15" + "8C050E", 2, 10, 1);         # 10 32 is past the array: no put, no push
+    n_glyph("8B8B15" + "8C8D8E8F0C16" + "8C8D8F8E0C16" + "050E", 2, 1, 2);    # 11 ifelse
+    n_glyph("8B8B15" + "91890C18" + "8D900C18" + "050E", 2, 0 - 12, 10);      # 12 mul
+    # 13 sqrt 118 = 10.86, sqrt 2 squared
+    n_glyph("8B8B15" + "F70A" + "0C1A" + "8D0C1A" + "8D0C1A0C18" + "050E", 2, 11, 2);
+    n_glyph("8B8B15" + "860C1A" + "8B050E", 2, 0, 0);                       # 14 sqrt of a negative is 0
+    n_glyph("8B8B15" + "920C1B" + "050E", 2, 7, 7);                         # 15 dup
+    n_glyph("8B8B15" + "8C8D0C1C" + "050E", 2, 2, 1);                       # 16 exch
+    n_glyph("8B8B15" + "8C8D8E8D0C1D" + "050E", 3, 4, 3);                   # 17 index 2 of (1 2 3) is 1
+    n_glyph("8B8B15" + "8C8D8E8A0C1D" + "050E", 3, 4, 5);                   # 18 a negative index is the top
+    n_glyph("8B8B15" + "8C8D8E8F" + "8E8C0C1E" + "050E", 3, 3, 7);            # 19 3 1 roll: 1 | 4 2 3
+    n_glyph("8B8B15" + "8C8D8E8F" + "8E8A0C1E" + "050E", 3, 5, 5);            # 20 3 -1 roll: 1 | 3 4 2
+    n_glyph("8B8B15" + "8C8D8E8F" + "8F930C1E" + "050E", 3, 4, 6);            # 21 4 8 roll: as it was
+    n_glyph("8B8B15" + "8C0C0A050E", 0 - 1, 0, 0);                        # 22 too few operands
+    n_glyph("8B8B15" + "8C8D8E8F0C1E050E", 0 - 1, 0, 0);                  # 23 a roll of more than there are
+    n_glyph("8B8B15" + "8CFF000100000C15050E", 0 - 1, 0, 0);              # 24 a Fixed where an integer belongs
+    n_glyph("8B8B15" + "8C8DFF000200008C0C1E050E", 0 - 1, 0, 0);          # 25 the same, roll's first
+    n_glyph("8B8B15" + "8C8C8C0C180C1D050E", 0 - 1, 0, 0);                # 26 a product counts nothing either
+    n_glyph("8B8B15" + "8C8C8C0C0F0C1D050E", 2, 1, 1);                  # 27 but eq's answer does
+    # ── operators nobody defines, and operators with nothing to do ──
+    n_glyph("8B8B15" + "908B05" + "0C00" + "8B9005" + "0E", 3, 5, 5);           # 28 dotsection between lines
+    n_glyph("8B95010C00" + "8B8B15908B050E", 2, 5, 0);                    # 29 and before the first moveto
+    n_glyph("8B8B15" + "8C8C02908B050E", 2, 5, 0);                        # 30 reserved 2 clears the stack
+    n_glyph("8B8B15" + "8C0F8C108C090D11000C63" + "908B050E", 2, 5, 0);     # 31 vsindex, blend, 9, 13, 17, 0, 12 99
+    n_glyph("8B8B15" + "908B05" + "05060708" + "18191A1B1E1F" + "0E", 2, 5, 0); # 32 a line or curve of no operands
+    n_glyph("05" + "8B8B15908B050E", 2, 5, 0);                            # 33 ...even before a moveto
+    n_glyph("8B8B15" + "908B050C230E", 0 - 1, 0, 0);                      # 34 a flex of none is short of them
+    n_glyph("8B8B15" + "908B05" + "920E", 2, 5, 0);                         # 35 one operand left for endchar
+    n_glyph("8C8C0C08" + "8C8C05" + "8B8B150E", 0 - 1, 0, 0);               # 36 a line before a moveto is still refused
+    # 37 neg of -32768.0 is the largest number there is, as abs of it: 32767.99998, which rounds to 32768
+    n_glyph("8B8B15" + "FF800000000C0E" + "8B050E", 2, 32768, 0);
+    # 38, 39 a cell put by one glyph is not the next one's to get
+    n_glyph("8B8B15" + "929F0C14" + "908B050E", 2, 5, 0);
+    n_glyph("8B8B15" + "9F0C15" + "8C050E", 2, 0, 1);
+    opts_reset();
+    build(g_n_cs, tab_new(), tab_new(), 0);
+    m_reopen();
+    n_check();
+
+    # ── a roll at the ceiling, and a dup past it ──
+    var cs = tab_new();
+    var extra = 0;
+    while (extra < 2) {
+        cs_reset();
+        cs_n(0); cs_n(0); cs_op(21);
+        var i = 0;
+        while (i < 46) { cs_n(i); i = i + 1; }
+        if (extra == 0) { cs_n(46); cs_n(1); cs_op12(30); }             # 48 operands, 46 turned
+        if (extra == 1) { cs_op12(27); cs_op12(27); cs_op12(27); }      # the 49th
+        cs_op(5); cs_op(14);
+        tab_add(cs);
+        extra = extra + 1;
+    }
+    opts_reset();
+    build(cs, tab_new(), tab_new(), 0);
+    m_reopen();
+    check(load(0), 24);
+    pt(1, 45, 0, 1);
+    pt(2, 46, 2, 1);
+    pt(23, 45 + 22 * 22, 22 * 23, 1);
+    empty(1);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+
+    # ⛔ A CID FONT'S MATRICES. Through 1.2.5 one in a Font DICT cost the font every glyph. 0.001 is 1E1C3F and
+    # 0.002 is 1E2C3F; 8C 8B 8B 8C 8B 8B is [1 0 0 1 0 0]
+    n_cid(1000, "", "1E1C3F8B8B1E1C3F8B8B0C07", 3, 0 - 1, 0, 100, 200);
+    n_cid(1000, "", "1E2C3F8B8B1E2C3F8B8B0C07", 3, 0 - 1, 0, 200, 400);
+    n_cid(2000, "", "1E1C3F8B8B1E1C3F8B8B0C07", 3, 0 - 1, 0, 200, 400);
+    n_cid(1000, "1E2C3F8B8B1E2C3F8B8B0C07", "8C8B8B8C8B8B0C07", 3, 0 - 1, 0, 200, 400);
+    n_cid(1000, "8C8B8B8C8B8B0C07", "1E2C3F8B8B1E2C3F8B8B0C07", 3, 0 - 1, 0, 200, 400);
+    n_cid(1000, "1E2C3F8B8B1E2C3F8B8B0C07", "", 0, 0 - 1, 0, 200, 400);
+    n_cid(1000, "1E2C3F8B8B1E2C3F8B8B0C07", "8C8B8B8C8B8B0C07", 1, 0 - 1, 0, 200, 400);
+    n_cid(1000, "", "1E1C3F8B8B1E1C3F8B8B0C07", 2, 0 - 1, 0, 100, 200);        # none, and none that differs
+    n_cid(1000, "", "1E2C3F8B8B1E2C3F8B8B0C07", 1, 0 - 1, 0, 0 - 1, 0);        # the Font DICTs disagree
+    n_cid(1000, "", "1E2C3F8B8B1E2C3F8B8B0C07", 3, 1, 0x1C, 0 - 1, 0);         # ...in one number
+    n_cid(1000, "1E1C3F8B8B1E1C3F8B8B0C07", "1E2C3F8B8B1E2C3F8B8B0C07", 3, 0 - 1, 0, 0 - 1, 0);    # a real product
+    n_cid(1000, "8C8B8B8C8B8B0C07", "", 0, 0 - 1, 0, 0 - 1, 0);                # 1000 em to the unit
+    n_cid(1000, "", "1E1C3F8B8B1E1C3F8B8B0C071E1C3F8B8B1E1C3F8B8B0C07", 3, 0 - 1, 0, 0 - 1, 0);    # twice
+    n_cid(1000, "", "1E1C3F8B8B1E1C3F8B0C07", 3, 0 - 1, 0, 0 - 1, 0);          # five numbers
+    n_cid(1000, "8C8B8B8C8B0C07", "1E1C3F8B8B1E1C3F8B8B0C07", 3, 0 - 1, 0, 0 - 1, 0);
+
+    # and a name-keyed Top DICT with two of them
+    opts_reset();
+    o_fmtx = 1;
+    fm_hex("1E1C3F8B8B1E1C3F8B8B0C071E1C3F8B8B1E1C3F8B8B0C07");
+    check(k_build() != 0, 1);
+    check(load64(g_f + 176), 0);
+    empty(0);
+
+    # ⛔ a DICT is read only to 65,536 bytes: every glyph of a CID or CFF2 font walks its own again
+    var dict = alloc(REKHA_CFF_MAXDICT + 8);
+    var d: i64[3];
+    memset(dict, 139, REKHA_CFF_MAXDICT + 8);
+    store8(dict + 1, 17);
+    check(rekha_cff_dict_op(dict, 0, REKHA_CFF_MAXDICT, 17, &d), 1);
+    check(rekha_cff_dict_op(dict, 0, REKHA_CFF_MAXDICT + 1, 17, &d), 0 - 1);
+    return 0;
+}
+
 fn main(): i64 {
     alloc_init();
+    g_fd = alloc(256);
+    g_n_want = alloc(64 * 24);
     FB = alloc(FB_CAP + GUARD);
     g_fm = alloc(256);
     g_gb = alloc(FB_CAP + GUARD);
@@ -2280,12 +2498,14 @@ fn main(): i64 {
     t_fontmatrix();
     t_audit112();
     t_edges();
+    t_audit126();
     if (g_fails == 0) {
         var ok = "cff_test: PASS (Type 2 ops, refusals, CID, resolve, cubic, seac, guard, upem, FontMatrix, edges; ";
         syscall(1, 1, ok, strlen(ok));
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

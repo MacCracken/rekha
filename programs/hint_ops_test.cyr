@@ -14,6 +14,7 @@
 #               an acceptance neither.
 #   D names     each index, count and selector out of its range, refused by its own name.
 #   E cut       programs that end inside an instruction, a skipped branch or a definition, over two tails.
+#   G steps     what each instruction whose work is not its own size spends of the budget (1.2.6).
 #   F machine   definitions that nest, overflow or fail, calls without end, and no program or context at all.
 #
 # Exit code = failed checks (capped at 255).
@@ -387,6 +388,7 @@ fn ops_machine(len): i64 {
     put_u16(g_seed, rekha_rd_u32(g_seed, e + 8) + 22, 3);
     ops_open(0, len);
     prog("B09389212D93", "stack underflow");
+    steps("B09189182D", 4);                            # and what a definition passes over is spent
     ops_open(0, len);
     var most = 3;
     var k = 0;
@@ -487,6 +489,147 @@ fn ops_cut(prog, n, whole): i64 {
         range = range + 2;
     }
     return 0;
+}
+
+# The program of hex `s`, on a clean machine, spends `want` steps.
+fn steps(s, want): i64 {
+    ops_state(0);
+    var n = 0;
+    while (load8(s + n * 2) != 0) {
+        var hi = load8(s + n * 2);
+        var lo = load8(s + n * 2 + 1);
+        if (hi >= 65) { hi = hi - 7; }
+        if (lo >= 65) { lo = lo - 7; }
+        store8(PB + n, (hi - 48) * 16 + lo - 48);
+        n = n + 1;
+    }
+    check(rekha_hint_run(g_ctx, PB, 0, n), 1);
+    return check(REKHA_HINT_BUDGET - load64(g_ctx + HC_BUDGET), want);
+}
+
+# The program at PB, `n` bytes, runs and takes `want` steps.
+fn runs(n, want): i64 {
+    check(rekha_hint_run(g_ctx, PB, 0, n), 1);
+    return check(REKHA_HINT_BUDGET - load64(g_ctx + HC_BUDGET), want);
+}
+
+# What one instruction looks through or pushes many of (1.2.6): a step for each 32 definitions before the one
+# wanted, when it is not in its number's place, and one for each 8 values. `len` is the seed's.
+fn ops_scans(len): i64 {
+    g_sec = "H scans";
+    var e = 12;
+    while (rekha_rd_u32(g_seed, e) != REKHA_TAG_MAXP) { e = e + 16; }
+    var mp = rekha_rd_u32(g_seed, e + 8);
+    var nf = rekha_rd_u16(g_seed, mp + 20);
+    var ni = rekha_rd_u16(g_seed, mp + 22);
+    put_u16(g_seed, mp + 20, 100);
+    put_u16(g_seed, mp + 22, 40);
+    ops_open(0, len);
+    # 70 functions, 169 down to 100, behind the `c` the font program defined: 169 - k is in slot c + k
+    var c = rekha_hint_func_count(g_ctx);
+    var n = 0;
+    var k = 0;
+    while (k < 70) {
+        store8(PB + n, 0xB0); store8(PB + n + 1, 169 - k); store8(PB + n + 2, 0x2C); store8(PB + n + 3, 0x2D);
+        n = n + 4;
+        k = k + 1;
+    }
+    runs(n, 210);
+    ops_state(0);
+    store8(PB, 0xB0); store8(PB + 2, 0x2B);
+    store8(PB + 1, 169 + c - 31);  runs(3, 3);         # slot 31: a push, the call, its one turn
+    store8(PB + 1, 169 + c - 32);  runs(3, 4);
+    store8(PB + 1, 169 + c - 63);  runs(3, 4);
+    store8(PB + 1, 169 + c - 64);  runs(3, 5);
+    store8(PB + 2, 0x2C); store8(PB + 3, 0x2D);
+    runs(4, 5);                                        # defined again, in the same place: a push, FDEF, ENDF
+    # 35 instructions
+    ops_state(0);
+    n = 0;
+    k = 0;
+    while (k < 35) {
+        store8(PB + n, 0xB0); store8(PB + n + 1, idef_op(k)); store8(PB + n + 2, 0x89); store8(PB + n + 3, 0x2D);
+        n = n + 4;
+        k = k + 1;
+    }
+    runs(n, 105);
+    store8(PB, idef_op(0));   runs(1, 1);
+    store8(PB, idef_op(31));  runs(1, 1);
+    store8(PB, idef_op(32));  runs(1, 2);
+    store8(PB, idef_op(34));  runs(1, 2);
+    put_u16(g_seed, mp + 20, nf);
+    put_u16(g_seed, mp + 22, ni);
+    ops_open(0, len);
+    ops_state(0);
+    memset(PB, 0, 256);
+    store8(PB, 0x40); store8(PB + 1, 7);    runs(9, 1);
+    store8(PB + 1, 8);                      runs(10, 2);
+    store8(PB + 1, 100);                    runs(102, 13);
+    rekha_hint_reset(g_ctx);
+    store8(PB, 0x41); store8(PB + 1, 7);    runs(16, 1);
+    store8(PB + 1, 100);                    runs(202, 13);
+    # GETVARIATION, with the axis count and the coordinates lent to the face
+    rekha_hint_reset(g_ctx);
+    var f = load64(g_ctx + HC_FONT);
+    var na = load64(f + 280);
+    var co = load64(f + 312);
+    store64(f + 280, 40);
+    store64(f + 312, PB);
+    store64(g_ctx + HC_BUDGET, 100);
+    check(rekha_hint_op_getvariation(g_ctx), 1);
+    check(rekha_hint_depth(g_ctx), 40);
+    check(load64(g_ctx + HC_BUDGET), 95);
+    store64(f + 280, na);
+    store64(f + 312, co);
+    return rekha_hint_reset(g_ctx);
+}
+
+# The k-th of 35 opcodes TrueType leaves to IDEF.
+fn idef_op(k): i64 {
+    if (k < 29) { return 0x93 + k; }
+    if (k == 29) { return 0x28; }
+    if (k == 30) { return 0x7B; }
+    if (k == 31) { return 0x83; }
+    if (k == 32) { return 0x84; }
+    if (k == 33) { return 0x8F; }
+    return 0x90;
+}
+
+fn ops_steps(): i64 {
+    g_sec = "G steps";
+    # what a false IF, a taken ELSE and a definition pass over: each instruction of it, the closing one too
+    steps("B000581818181859", 7);
+    steps("B00058B70102030405060708181B1859", 7);
+    steps("B00158181B181859", 7);
+    steps("B0052C18182D", 5);
+    # a point each: IUP the zone's 12, SHZ the outline's 8, SHC the second contour's 4, SHP its loop's 3
+    steps("30", 13);
+    steps("31", 13);
+    steps("B00136", 10);
+    steps("B00134", 6);
+    steps("B3010203031732", 6);
+    steps("B1020581", 6);
+    # a slot each, and an exception each
+    steps("B30102030326", 5);
+    steps("B400010002025D", 4);
+    steps("B4000000010273", 4);
+    # ⛔ a loop that skips 60 instructions a turn is refused by the budget, and at once: through 1.2.5 the 60
+    # were free, and what a font skipped could be all of its font program
+    ops_state(0);
+    store8(PB, 0xB0); store8(PB + 1, 0); store8(PB + 2, 0x58);
+    memset(PB + 3, 0x18, 59);
+    store8(PB + 62, 0x59);
+    store8(PB + 63, 0xB8); put_u16(PB, 64, 0 - 66); store8(PB + 66, 0x1C);
+    check(rekha_hint_run(g_ctx, PB, 0, 67), 0);
+    named("instruction budget");
+    check(load64(g_ctx + HC_BUDGET) > 0 - 64, 1);
+    # ⛔ ISECT's last product is unsigned, as FreeType's is (1.2.6): these pass 2^63
+    check(rekha_hint_muldiv(3000000000, 4000000000, 4000000000), 3000000000);
+    check(rekha_hint_muldiv(0 - 3000000000, 4000000000, 4000000000), 0 - 3000000000);
+    check(rekha_hint_muldiv(3037000500, 3037000500, 3), 3074457345666750000);
+    check(rekha_hint_muldiv(4294967295, 4294967295, 4294967294), 4294967296);
+    check(rekha_hint_muldiv(4294967295, 4294967295, 0 - 4294967295), 0 - 4294967295);
+    return check(rekha_hint_muldiv(3, 5, 2), 8);
 }
 
 fn main(): i64 {
@@ -592,6 +735,8 @@ fn main(): i64 {
     # (the IF's own three bytes went to the FDEF, so its ELSE and EIF are only scanned over)
     ops_cut(p, n, 0);
 
+    ops_steps();
+    ops_scans(len);
     ops_machine(len);
     check(g_pool_over, 0);
 
@@ -606,7 +751,7 @@ fn main(): i64 {
     fmt_int_fd(1, g_n);
     hb_puts(1, " checks\n");
     if (g_fails == 0) {
-        hb_puts(1, "hint_ops_test: PASS (depth, full stack, operands, names, cut programs, machine)\n");
+        hb_puts(1, "hint_ops_test: PASS (depth, full stack, operands, names, cut programs, steps, machine)\n");
     }
     if (g_fails > 255) { return 255; }
     return g_fails;

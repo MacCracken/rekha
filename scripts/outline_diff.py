@@ -7,14 +7,18 @@ For each face of each .ttf / .otf / .ttc / .otc under the arguments (default: th
 
   characters  rekha_char_to_glyph over EVERY codepoint U+0000..U+10FFFF, against the charmap FreeType
               picks by itself and all it maps. Which subtable wins and what it answers, in one question.
-  advances    rekha_advance_width against the glyph slot's, in font units.
+  advances    rekha_advance_width against the glyph slot's, in font units; FT_Get_Advance's at a varied place.
   outlines    rekha_load_glyph against FT_LOAD_NO_SCALE: contour ends, on-curve and cubic flags, points.
+
+A variable face is asked again at LOCATIONS places off its default (1.2.6): the normalized coordinates against
+FreeType's, and every outline. Through 1.2.5 no comparison drew a varied outline, and AdwaitaSans at wght 444 had
+half its points a unit off, for a delta rounded tuple by tuple.
 
 These are the CFF (405 faces) and cmap (92 faces) sweeps 0.4.2 and 0.4.0 ran from scripts that were
 never committed, with FreeType in the place of the two readers written for them.
 
-⚠ THREE DIFFERENCES ARE KNOWN and are checked, not skipped; the last line counts each. (There was a
-fourth: until 1.2.2 rekha did not slide a `glyf` outline to its side bearing, and this script did.)
+⚠ FOUR DIFFERENCES ARE KNOWN and are checked, not skipped; the last line counts each. (There was one
+more: until 1.2.2 rekha did not slide a `glyf` outline to its side bearing, and this script did.)
   * a CFF contour that ends where it began: rekha keeps the closing point, FreeType drops it. It is
     dropped from rekha's side only when it is on-curve and equal to the contour's first point.
   * a scaled component: FT_LOAD_NO_SCALE rounds half away from zero, rekha half up (ADR 0005). The glyph
@@ -24,6 +28,11 @@ fourth: until 1.2.2 rekha did not slide a `glyf` outline to its side bearing, an
   * a CFF charstring with fractional coordinates: FreeType's unhinted load truncates them, at any size,
     so it cannot say what they round to. fontTools keeps them, and rekha's points must be its, rounded
     half up. Only such a glyph needs fontTools.
+
+    ⚠ At a varied location the exact number is fontTools' and rekha's has a 16-bit scalar in it, as FreeType's
+    has: within HALF of a half unit either side is right.
+  * a scaled component at a varied location: rekha and FreeType place it from the same varied whole units and
+    round the product each its own way, so a point may be one unit off, in such a composite alone.
 
 ⛔ Builds a throwaway Cyrius program under build/ (gitignored). Run from the repo root.
 """
@@ -47,8 +56,13 @@ JOBS = max(1, min(6, (os.cpu_count() or 2) // 2))
 ON = 1
 LISTED = 3                              # mismatches printed per face and kind
 
-# Reads "job" from its working directory: the face index as one byte, then the path. Writes
-# little-endian: the glyph count, the number of mapped characters, (codepoint, gid) as two u32 each;
+LOCATIONS = 6
+HALF = 1 / 1024                         # a region's scalar has 16 bits: how far a varied coordinate may be from exact
+
+# Reads "job" from its working directory: the face index and an axis count as one byte each, that many i64
+# axis values in 16.16, then the path. With no axis values, the face as it opens, and every character; with them,
+# the face there, its normalized coordinates in the characters' place. Writes little-endian: the glyph count,
+# the number of mapped characters (or coordinates), (codepoint, gid) as two u32 each (or an i64 each);
 # then per glyph the point count, contour count, error code and advance as four i64, the points as
 # (x, y) i64 pairs, one flag byte per point and one u16 per contour end. Exits 3 when rekha refuses
 # the font.
@@ -70,11 +84,12 @@ fn main(): i64 {
     alloc_init();
     var job = alloc(8192);
     var jn = file_read_all("job", job, 8191);
-    if (jn <= 1) { return 1; }
+    if (jn <= 2) { return 1; }
     store8(job + jn, 0);
     var cap = 268435456;
     var buf = alloc(cap);
-    var n = file_read_all(job + 1, buf, cap);
+    var axes = load8(job + 1);
+    var n = file_read_all(job + 2 + axes * 8, buf, cap);
     if (n <= 0 || n >= cap) { return 2; }
     var f = 0;
     if (rekha_ttc_count(buf, n) > 0) { f = rekha_font_open_index(buf, n, load8(job)); }
@@ -84,7 +99,17 @@ fn main(): i64 {
     var ng = rekha_glyph_count(f);
     var pairs = alloc(1114112 * 8);
     var k = 0;
+    while (k < axes) {
+        if (rekha_var_set_axis(f, k, load64(job + 2 + k * 8)) != 1) { return 6; }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < axes) {
+        store64(pairs + k * 8, rekha_var_coord(f, k));
+        k = k + 1;
+    }
     var cp = 0;
+    if (axes > 0) { cp = 1114112; }
     while (cp < 1114112) {
         var g = rekha_char_to_glyph(f, cp);
         if (g != 0) {
@@ -189,13 +214,40 @@ def nearest(face, gid, points):
         abs(64 * x - fx) <= 33 and abs(64 * y - fy) <= 33 for (x, y), (fx, fy) in zip(mine, fine))
 
 
-def exact(path, index, gid, cache):
-    """fontTools' own reading of a CFF glyph, in the shape rekha answers: (points, flags, ends)."""
+def one_unit(points, fpoints):
+    mine, want = (struct.unpack("<%dq" % (len(b) // 8), b) for b in (points, fpoints))
+    return len(mine) == len(want) and max(map(abs, map(int.__sub__, mine, want))) <= 1
+
+
+def locations(path, index):
+    """Up to LOCATIONS places off the default, as axis values: every axis at 43 % of its range, at 25 %
+    (where an `avar` rounded twice moves Fraunces' opsz), all at their maxima, all at their minima, then one axis at
+    a time at 37 % and at 71 %."""
+    from fontTools.ttLib import TTFont
+    font = TTFont(path, fontNumber=index, lazy=True)
+    if "fvar" not in font:
+        return []
+    axes = [(a.minValue, a.defaultValue, a.maxValue) for a in font["fvar"].axes]
+    base = [d for _, d, _ in axes]
+    out = [[lo + (hi - lo) * part for lo, _, hi in axes] for part in (0.43, 0.25)]
+    out += [[hi for _, _, hi in axes], [lo for lo, _, _ in axes]]
+    for part in (0.37, 0.71):
+        for i, (lo, _, hi) in enumerate(axes):
+            out.append(base[:i] + [lo + (hi - lo) * part] + base[i + 1:])
+    out = [[round(v * 65536) for v in q] for q in out]
+    base = [round(v * 65536) for v in base]
+    return [q for i, q in enumerate(out) if q != base and q not in out[:i]][:LOCATIONS]
+
+
+def exact(path, index, gid, cache, where):
+    """fontTools' own reading of a CFF glyph: ([coordinate], flags, contour ends)."""
     from fontTools.pens.recordingPen import RecordingPen
     from fontTools.ttLib import TTFont
     if not cache:
         font = TTFont(path, fontNumber=index)
-        cache += [font.getGlyphSet(), font.getGlyphOrder()]
+        # at the normalized place FreeType and rekha are at: fontTools' own has more bits, and a half unit went its way
+        there = {a.axisTag: v / 65536 for a, v in zip(font["fvar"].axes, where)} if where else None
+        cache += [font.getGlyphSet(location=there, normalized=True), font.getGlyphOrder()]
     pen = RecordingPen()
     cache[0][cache[1][gid]].draw(pen)
     contours = []
@@ -212,26 +264,34 @@ def exact(path, index, gid, cache):
         if len(c) > 1:                  # nothing was drawn after the moveto: rekha drops it
             n += len(c)
             ends.append(n - 1)
-    return (b"".join(struct.pack("<qq", math.floor(x + 0.5), math.floor(y + 0.5)) for (x, y), _ in pts),
-            bytes(k for _, k in pts), struct.pack("<%dH" % len(ends), *ends))
+    return [v for p, _ in pts for v in p], bytes(k for _, k in pts), struct.pack("<%dH" % len(ends), *ends)
+
+
+def rounded(points, want, slack):
+    """rekha's points are `want` rounded half up; within `slack` of a half, either way."""
+    mine = struct.unpack("<%dq" % (len(points) // 8), points)
+    return len(mine) == len(want) and all(m == math.floor(v + 0.5) or (slack and abs(m - v) <= 0.5 + slack)
+                                          for m, v in zip(mine, want))
 
 
 KIND = bytes(t & 3 for t in range(256))  # FreeType's tag -> rekha's flag: bit 0 on-curve, bit 1 cubic
 
 
 def compare(job):
-    """One face -> (path, index, note, counts, [(kind, message)])."""
-    path, index = job
+    """One face at one place -> (path, index, note, counts, [(kind, message)])."""
+    path, index, where = job
     n = Counter()
     try:
         face = ftshim.load_face(path, index)
     except ftshim.FTError as e:
         return path, index, "FreeType does not open it: %s" % e, n, []
+    if where:
+        ftshim.set_axes(face, where)
     with tempfile.TemporaryDirectory(prefix="outline_diff.") as d:
         with open(os.path.join(d, "job"), "wb") as fh:
-            fh.write(bytes([index]) + os.fsencode(path))
+            fh.write(bytes([index, len(where)]) + struct.pack("<%dq" % len(where), *where) + os.fsencode(path))
         r = subprocess.run([os.path.join(OUT, "outline_diff")], cwd=d, stdout=subprocess.PIPE)
-    n["faces"] = 1
+    n["places" if where else "faces"] = 1
     if r.returncode:
         return path, index, "", n, [("open", "rekha's dumper exits %d (3: the font is refused)" % r.returncode)]
     b, bad = r.stdout, []
@@ -240,10 +300,16 @@ def compare(job):
         bad.append(("count", "rekha %d glyphs, FreeType %d" % (ng, face.num_glyphs)))
     at = 16 + 8 * k
     truetype, cache = has_glyf(path, index), []
-    mine, want = set(struct.iter_unpack("<II", b[16:at])), set(ftshim.characters(face))
-    n["characters"] = len(want)
-    for cp, gid in sorted(mine ^ want):
-        bad.append(("character", "U+%04X -> %d only in %s" % (cp, gid, "rekha" if (cp, gid) in mine else "FreeType")))
+    if where:
+        mine, want = list(struct.unpack("<%dq" % k, b[16:at])), ftshim.blend_axes(face, len(where))
+        if mine != want:
+            bad.append(("axes", "normalized to %s, FreeType %s" % (mine, want)))
+    else:
+        mine, want = set(struct.iter_unpack("<II", b[16:at])), set(ftshim.characters(face))
+        n["characters"] = len(want)
+        for cp, gid in sorted(mine ^ want):
+            bad.append(("character", "U+%04X -> %d only in %s"
+                        % (cp, gid, "rekha" if (cp, gid) in mine else "FreeType")))
     for gid in range(ng):
         np, nc, err, adv = struct.unpack_from("<qqqq", b, at)
         at += 32
@@ -261,6 +327,8 @@ def compare(job):
         if err:
             bad.append(("refused", "gid %d: rekha answers error %d, FreeType loads it" % (gid, err)))
             continue
+        if where:                       # the slot has the USE_MY_METRICS component's own, varied by its HVAR row
+            fadv = ftshim.design_advance(face, gid)
         if adv != fadv:
             bad.append(("advance", "gid %d: rekha %d, FreeType %d" % (gid, adv, fadv)))
         if not truetype:
@@ -270,11 +338,16 @@ def compare(job):
                 n["unclosed"] += 1
                 continue
             n["fractional"] += 1
-            if (points, kinds, ends) != exact(path, index, gid, cache):
+            coords, *rest = exact(path, index, gid, cache, want if where else None)
+            if [kinds, ends] != rest or not rounded(points, coords, HALF if where else 0):
                 bad.append(("outline", "gid %d: %d points, neither FreeType's nor fontTools'" % (gid, np)))
             continue
         if (kinds, ends) != (ftags.translate(KIND), fends):
             bad.append(("contours", "gid %d: %d points, FreeType %d" % (gid, np, len(ftags))))
+        elif points != fpoints and where:
+            n["one"] += 1
+            if not (ftshim.is_composite(face, gid) and one_unit(points, fpoints)):
+                bad.append(("points", "gid %d" % gid))
         elif points != fpoints:
             n["scaled"] += 1
             if not nearest(face, gid, points):
@@ -282,6 +355,8 @@ def compare(job):
     if at != len(b):
         bad.append(("dump", "%d bytes left over" % (len(b) - at)))
     ftshim.done(face)
+    if where:
+        bad = [(kind, "at %s: %s" % (["%.6g" % (v / 65536) for v in where], message)) for kind, message in bad]
     return path, index, "", n, bad
 
 
@@ -293,10 +368,11 @@ def main(argv):
                        capture_output=True, text=True)
     if r.returncode or "warning" in r.stdout + r.stderr:
         sys.exit("outline_diff: dumper build failed:\n" + r.stdout + r.stderr)
+    jobs = [(path, index, where) for path, index in faces(argv[1:] or DIRS) for where in [[]] + locations(path, index)]
     total, wrong = Counter(), 0
     print("FreeType %s" % ftshim.version_string())
     with ProcessPoolExecutor(JOBS) as ex:
-        for path, index, note, n, bad in ex.map(compare, faces(argv[1:] or DIRS)):
+        for path, index, note, n, bad in ex.map(compare, jobs):
             total.update(n)
             wrong += len(bad)
             if note:
@@ -308,11 +384,11 @@ def main(argv):
                     print("  MISMATCH %s[%d] %s: %s" % (path, index, kind, message))
             if seen:
                 print("  %s[%d]: %s" % (path, index, ", ".join("%d %s" % (c, k) for k, c in sorted(seen.items()))))
-    print("%d faces, %d characters, %d glyphs, %d points: %d mismatches" % (
-        total["faces"], total["characters"], total["glyphs"], total["points"], wrong))
+    print("%d faces and %d varied places, %d characters, %d glyphs, %d points: %d mismatches" % (
+        total["faces"], total["places"], total["characters"], total["glyphs"], total["points"], wrong))
     print("  known differences applied: %d glyphs without a closing point, %d scaled components at 1/64 unit, "
-          "%d fractional charstrings against fontTools"
-          % (total["unclosed"], total["scaled"], total["fractional"]))
+          "%d fractional charstrings against fontTools, %d varied composites a unit off"
+          % (total["unclosed"], total["scaled"], total["fractional"], total["one"]))
     return 0 if total["faces"] and not wrong else 1
 
 

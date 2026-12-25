@@ -227,6 +227,9 @@ def _bind():
     lib.FT_Set_Pixel_Sizes.argtypes = [FT_Face, ctypes.c_uint, ctypes.c_uint]
     lib.FT_Load_Glyph.argtypes = [FT_Face, ctypes.c_uint, ctypes.c_int32]
     lib.FT_Get_Char_Index.argtypes = [FT_Face, ctypes.c_ulong]
+    lib.FT_Get_Advance.argtypes = [FT_Face, ctypes.c_uint, ctypes.c_int32, P(ctypes.c_long)]
+    lib.FT_Set_Var_Design_Coordinates.argtypes = [FT_Face, ctypes.c_uint, P(ctypes.c_long)]
+    lib.FT_Get_Var_Blend_Coordinates.argtypes = [FT_Face, ctypes.c_uint, P(ctypes.c_long)]
     lib.FT_Get_Char_Index.restype = ctypes.c_uint
     lib.FT_Get_First_Char.argtypes = [FT_Face, P(ctypes.c_uint)]
     lib.FT_Get_First_Char.restype = ctypes.c_ulong
@@ -359,6 +362,33 @@ def design_outline(face, gid):
         ctypes.string_at(o.contours, c * 2) if c else b"",
         slot.metrics.horiAdvance,
     )
+
+
+def design_advance(face, gid):
+    """Glyph `gid`'s own advance in font units, HVAR's delta in it. The slot's is another glyph's when a composite
+    borrows a component's metrics."""
+    a = ctypes.c_long()
+    rc = _LIB.FT_Get_Advance(face.handle, gid, FT_LOAD_NO_SCALE, ctypes.byref(a))
+    if rc:
+        raise FTError("FT_Get_Advance(gid %d)" % gid, rc)
+    return a.value
+
+
+def set_axes(face, values):
+    """Put a variable face at `values`, one 16.16 user value per axis."""
+    a = (ctypes.c_long * len(values))(*values)
+    rc = _LIB.FT_Set_Var_Design_Coordinates(face.handle, len(values), a)
+    if rc:
+        raise FTError("FT_Set_Var_Design_Coordinates", rc)
+
+
+def blend_axes(face, n):
+    """Where the face's `n` axes sit, normalized, after avar: 16.16."""
+    a = (ctypes.c_long * n)()
+    rc = _LIB.FT_Get_Var_Blend_Coordinates(face.handle, n, a)
+    if rc:
+        raise FTError("FT_Get_Var_Blend_Coordinates", rc)
+    return list(a)
 
 
 def characters(face):

@@ -449,14 +449,15 @@ jobs:
                 sub(/^[ \t]+/, "", line)
                 if (substr(line, 1, 1) != "#") print $1 ":" $2 ":" line }'
           }
-          # syscall_offenders <allowed-prefix-ERE> <files...>: code lines still holding a
-          # `syscall(` after every allowed occurrence is removed (so an allowed call cannot
-          # shelter a second one on the same line).
+          # syscall_offenders <allowed-prefix-ERE> <files...>: code lines still holding the word
+          # `syscall` after every allowed occurrence is removed (so an allowed call cannot
+          # shelter a second one on the same line). The word, not `syscall(`: the `(` may stand on
+          # the next line (1.2.6).
           syscall_offenders() {
             local allow="$1"; shift
-            code_lines 'syscall[[:space:]]*[(]' "$@" | awk -v allow="$allow" '
+            code_lines '\bsyscall\b' "$@" | awk -v allow="$allow" '
               { text = $0; sub(/^[^:]*:[^:]*:/, "", text); gsub(allow, "", text)
-                if (text ~ /syscall[ \t]*[(]/) print }'
+                if (text ~ /(^|[^A-Za-z0-9_])syscall([^A-Za-z0-9_]|$)/) print }'
           }
           report() {
             if [ -n "$2" ]; then echo "FAIL: $1"; echo "$2"; FAIL=1; fi
@@ -470,11 +471,14 @@ jobs:
           # lib/process.cyr (spawn/run/exec_*) and the dlopen family resolve from the toolchain
           # even though [deps].stdlib does not list them, so the include itself is refused.
           report "process/dlopen stdlib module included" \
-            "$(code_lines 'include[[:space:]]*"lib/(process|fdlopen|dynlib|cffi)' "${LIB[@]}" "${PROG[@]}")"
+            "$(code_lines '"lib/(process|fdlopen|dynlib|cffi)' "${LIB[@]}" "${PROG[@]}")"
           # `asm { 0x0F; 0x05; }` is a raw syscall no `syscall(` pattern can see.
           report "inline asm" "$(code_lines '\basm\b' "${LIB[@]}" "${PROG[@]}")"
           report "raw syscall in library code (src/, dist/, fonts/ must make none)" \
-            "$(code_lines 'syscall[[:space:]]*[(]' "${LIB[@]}")"
+            "$(code_lines '\bsyscall\b' "${LIB[@]}")"
+          # ⛔ A stdlib wrapper that makes one (sys_write, println) is in scope in every consumer and named by
+          # none of these patterns. scripts/api_surface.py lists every outside function the library may
+          # call, and the job that runs it fails on any other (1.2.6).
           report "raw syscall other than write/exit in programs" \
             "$(syscall_offenders 'syscall[(](1|60), ' "${PROG[@]}")"
           echo "security scan complete (fail: $FAIL)"
@@ -509,8 +513,7 @@ jobs:
           # both of them, because it only ever looked at CHANGELOG.md. A version printed where a
           # newcomer reads it FIRST is the one worth checking. (Same gate dhancha added after its
           # own README sat twenty-one releases stale.)
-          if grep -q '^Version:' README.md; then
-            RV=$(awk '/^Version:/ { print $2; exit }' README.md)
-            [ "$RV" = "$VERSION" ] || { echo "FAIL: README.md Version ($RV) != VERSION ($VERSION)"; exit 1; }
-          fi
+          # ⚠ A README with no such line fails too (1.2.6): the check used to skip itself when it was reworded.
+          RV=$(awk '/^Version:/ { print $2; exit }' README.md)
+          [ "$RV" = "$VERSION" ] || { echo "FAIL: README.md Version ('$RV') != VERSION ($VERSION)"; exit 1; }
           echo "Version consistent (manifest pulls VERSION via \${file:VERSION})"

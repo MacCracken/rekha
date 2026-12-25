@@ -5,6 +5,106 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.6] - 2026-12-24 — the second P(-1) audit
+
+The whole library was audited before 1.3.0 builds on it. Nine reviews made 60 separate findings, 4 of them HIGH; three
+more then attacked the repairs and found 27, one of them HIGH and in a repair. Each was reproduced, then fixed with a
+test that fails without the fix, corrected in the docs, or recorded as a divergence from FreeType. The full record is
+[the dossier](docs/audit/2026-12-24-1.2.6-p-1.md). No surface change: `docs/api/surface.txt` is byte-identical to
+1.2.5's.
+
+⚠ **What moves for a consumer:** a variable `glyf` font between its masters is drawn as FreeType draws it, 1 to 4 font
+units from where 1.2.5 put many of its points. Nothing else does over 2,184 installed faces and 314 web fonts: metrics,
+names, character maps, kerning, default outlines and hinted glyphs all answer what 1.2.5 answered.
+
+### Fixed — wrong answers
+
+- **HIGH: an accented CFF glyph (`seac`) whose accent has a hint mask** was refused, or drawn with the accent misplaced
+  and `REKHA_OK`, in every release since 1.1.2: the base glyph's mask state leaked into the accent.
+- **HIGH: a sound WOFF2 could be refused whole.** rekha rebuilt a `glyf` with one flag byte a point, up to 3 % longer
+  than the original, and one just under 128 KB then outgrew its short `loca`: the first 620 glyphs of FontAwesome 4,
+  for one. Equal flags are written in runs now, and none of the 268 such web fonts here grows.
+- **`gvar` rounds once.** Each tuple's deltas were rounded to whole units, twice, and the errors added up. Over
+  AdwaitaSans at weight 444, 54,564 of 100,508 points were off by 1 or 2 units; none is now. `avar` and the region
+  scalars divide once too, as FreeType's do: Fraunces had an axis 1/65,536 off at 8 of 171 random places.
+- A **malformed `gvar` record refuses the glyph** (`REKHA_ERR_BAD_GLYF`, "gvar"), where it drew the default instance and
+  said nothing. A 513th tuple, or a point number past the glyph, no longer drops the glyph's variation.
+- A CFF or CFF2 with a matrix in its **Font DICTs** draws; one with **no `FontMatrix`** draws at the `head` table's
+  scale; of two, the last counts. A CFF2 variation store **over 64 KB** varies.
+- CFF charstrings may use the **arithmetic, storage and conditional operators**, all but `random`. `dotsection` and
+  operators nobody defines are ignored, as every reference ignores them; 1.2.5 refused the glyph. `neg` of -32,768 is
+  the largest number there is, not -32,768 again.
+- A variation store with **more than 4,096 regions** answers; it left every delta at 0 with no word. `gasp` follows the
+  axes (MVAR `gsp0` to `gsp9`). An advance map with no entries means glyph for glyph. An `avar` map that repeats its
+  first entry applies.
+- **A class-based kerning subtable with nothing to say ends the lookup**, as HarfBuzz has it; rekha went on and kerned
+  the pair by the next subtable. A NULL offset names nothing, whether a feature's, a lookup's, a subtable's or a pair
+  table's: read as a place, a NULL lookup could kern a pair twice.
+- `cmap`: a costly **format 14** table no longer takes the font's characters with it, and a format 4 segment whose
+  offset points back into the offsets, or is 0xFFFF, maps nothing rather than a wrong glyph.
+- `hmtx` and `vmtx` cut off by the end of the file are read to the last whole metric, as FreeType reads them; every
+  advance was lost.
+- Hinting: `ISECT` places the point right when its products pass 2^63.
+- **A WOFF comes back bit for bit**: its tables are laid out in the order the file has them, which `head`'s checksum
+  covers. They were in tag order. A WOFF2 with a contour of no points, or a composite of more than 256 components,
+  loses that glyph at most, not the font.
+- `rekha_hint_to_sdpath` no longer leaves an earlier refusal standing when it succeeds, and no longer writes "sdpath"
+  over the glyph's own refusal when it fails. `rekha_hint_run_prep` and `rekha_hint_glyph` straight after an axis
+  change **refuse** ("ppem") instead of running at size 0: call `rekha_hint_ctx` first, as
+  [their page](docs/api/hint.md) says.
+- `rekha_woff2_sfnt_size` and `rekha_woff2_decode` answer 0 for a null block, where they read through it.
+
+### Refused now
+
+Each was accepted by 1.2.5, and none occurs in an installed font: a glyph whose `gvar` record is malformed, at a varied
+instance; a CFF Font DICT or Private DICT past 65,536 bytes; a variation store whose subtables name more than 1,048,576
+region indexes past its own length (it is dropped, and the font opens); `fpgm`, `prep` or a glyph load past the budget
+below; `rekha_hint_run_prep` and `rekha_hint_glyph` between an axis change and `rekha_hint_ctx`.
+
+### Fixed — hostile fonts that cost too much
+
+Counted in instructions, the same probe on both versions.
+
+| | 1.2.5 | 1.2.6 |
+|---|---:|---:|
+| **HIGH**: opening a 328 KB font whose variation store repeats one subtable | 133,155 M (16.6 s) | 85 M |
+| **HIGH**: the hint context of a 2.8 KB font whose program skips the same bytes over and over (of 8.8 KB: 34 s) | 53,625 M | 117 M |
+| a hinted glyph of 63 components, in a 2 KB font, each with a budget of its own | 118,078 M (14 s) | 1,924 M |
+| a hinted glyph of a 119 KB font over 64 axes | 1,978 M | 20 M |
+| a hinted glyph of a 50 KB font over 4,096 regions | 636 M | 161 M |
+| a glyph of a CID font whose Private DICT is 1 MB | 109 M | 0.09 M |
+| naming an instance of a 70 KB CFF2 font over 64 axes, and its first glyph | 413 M | 4 M |
+
+The hint machine's budget of 1,000,000 counts **steps** now: an instruction, one that a branch or a definition skips,
+each point or slot one instruction walks, and 8 values that one pushes. `fpgm` has one budget, `prep` has one, and a
+glyph load has one for all its components. Over 1,761 hinted host faces the most a load takes is 27,192, and the most
+`fpgm` or `prep` takes is 10,156. `gvar` and CFF2 `blend` work is charged to budgets that did not see it.
+
+### Changed inside
+
+- One reader of the variation store's header where there were five, two of which had drifted apart; the scalars of its
+  regions are computed once per axis setting, by the first call that needs them. With an axis set, an advance costs
+  36 % of what it did.
+- A WOFF2 opens in one layout pass, not two: 16 allocations, not 21.
+
+### Tests and gates
+
+- **The pinned comparison draws variable fonts.** Four join the corpus, now 32: Fraunces, Nunito, Sixtyfour and Source
+  Sans 3 (all OFL). Each is compared with FreeType at up to six places between its masters, coordinates, advances and
+  outlines: 0 mismatches, where 1.2.5 has 2,087. That is what moved `corpus-fonts`, `corpus-outlines` and
+  `corpus-gpos` in `scripts/differentials.expected`.
+- ⚠ **A suite with exactly 256 failures passed**: 34 of them exited with the count, which the shell reads modulo 256.
+  Each is clamped.
+- `scripts/api_surface.py` had missed a public function whose parameters wrap onto a second line, and compared no
+  signature, value or line reference. It does now, and it lists the seventeen outside functions the library may call:
+  the syscall gate could not see a wrapper. Neither saw a call whose bracket stands on the next line; both do.
+- The suites take 5,987 of the library's 6,130 branches, 97.7 %, from 5,794 of 5,940.
+- `mutate_test` has a ninth seed, a WOFF2 with only `hmtx` transformed, and checks that every glyph of every seed draws.
+- `scripts/ci-fetch-corpus.sh` asks jsDelivr for a font that GitHub does not give: its raw files answer 503 for minutes
+  at a time, which failed the whole comparison. The same sha256 decides.
+- `scripts/hint_glyph_diff.py` ran `git checkout cyrius.lock`, which would have thrown away an uncommitted lock file.
+  It puts back the bytes it found.
+
 ## [1.2.5] - 2026-12-24 — `kern` format 2, and the end of the skipped formats
 
 The class-based form of the legacy `kern` table is read. It was the last of the formats the 1.2.x line set out to

@@ -75,6 +75,7 @@ fn main(): i64 {
     if (f == 0) {
         var nf = "dist_test: FAIL (the bundle could not open the face)\n";
         syscall(1, 2, nf, strlen(nf));
+        if (g_fails > 255) { return 255; }
         return g_fails;
     }
     check(rekha_units_per_em(f), 2048);                                # 7
@@ -101,6 +102,7 @@ fn main(): i64 {
         var bad = "dist_test: FAIL\n";
         syscall(1, 2, bad, strlen(bad));
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

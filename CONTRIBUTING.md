@@ -52,7 +52,8 @@ that note (1.1.1). CHANGELOG 1.1.0, 1.1.1.
 4. `cyrius vet programs/smoke.cyr`.
 5. `cyrius distlib --check` — `dist/` matches `src/`; regenerate with `cyrius distlib --all`
    (a bare `distlib` leaves the WOFF profile stale) and commit `dist/`.
-6. **The freeze**: `python3 scripts/api_surface.py --check`, then a probe that includes each
+6. **The freeze**: `python3 scripts/api_surface.py --check` (it also holds the pages of `docs/api/` to the source's
+   signatures, values and lines, and the library to the outside functions it may call), then a probe that includes each
    bundle and names three internals must fail to build with `is private to its file`.
 7. The published sidecars are pinned: there is no `dist/rekha.deps` (the base bundle needs no
    leaf), and `dist/rekha-woff.deps` is `sankoch` (1.1.0; it was `string` + `sankoch` through
@@ -66,8 +67,8 @@ that note (1.1.1). CHANGELOG 1.1.0, 1.1.1.
 
 ## The reference comparisons
 
-`.github/workflows/differentials.yml` holds rekha against FreeType 2.14.3 and fontTools, over fonts it
-builds and 27 it downloads, everything pinned by hash ([ADR 0011](docs/adr/0011-the-pinned-reference-comparisons.md)).
+`.github/workflows/differentials.yml` holds rekha against FreeType 2.14.3, HarfBuzz and fontTools, over
+fonts it builds and 32 it downloads, everything pinned by hash ([ADR 0011](docs/adr/0011-the-pinned-reference-comparisons.md)).
 It runs weekly and on a push to `main` that touches something it reads. By hand, the same way:
 
 ```bash

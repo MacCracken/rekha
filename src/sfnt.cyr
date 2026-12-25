@@ -103,6 +103,12 @@ fn rekha_rd_i16(buf, off): i64 {
     return v;
 }
 
+fn rekha_rd_i32(buf, off): i64 {
+    var v = rekha_rd_u32(buf, off);
+    if (v >= 0x80000000) { return v - 0x100000000; }
+    return v;
+}
+
 # Read a signed 8-bit value (composite-glyph byte args).
 fn rekha_rd_i8(buf, off): i64 {
     var v = load8(buf + off);
@@ -120,14 +126,14 @@ fn rekha_rd_i8(buf, off): i64 {
 #   +24  num_tables  (i64 — numTables from the offset table)
 #   +32  dir_off     (i64 — byte offset of the table directory = 12)
 #   ---- table cache: resolved ONCE by rekha_font_open, every entry validated per the invariant ----
-#   +40  upem        (i64 — head.unitsPerEm; 0 = head absent or shorter than 54 B)
-#   +48  loca_fmt    (i64 — head.indexToLocFormat; 0 when head is absent or short)
+#   +40  upem        (i64 — head.unitsPerEm; 0 = head absent, shorter than 54 B, or not 16..16384)
+#   +48  loca_fmt    (i64 — head.indexToLocFormat; -1 when upem is 0: rekha_glyf_span refuses)
 #   +56  num_glyphs  (i64 — maxp.numGlyphs; 0 = maxp absent or shorter than 6 B)
 #   +64  loca_off    (i64 — 0 = absent)      +72  loca_len  (i64 — declared length)
 #   +80  glyf_off    (i64 — 0 = absent)      +88  glyf_len
 #   +96  hhea_off    (i64 — 0 = hhea absent or shorter than 36 B)
 #   +104 nhm         (i64 — hhea.numberOfHMetrics; 0 when hhea_off is 0)
-#   +112 hmtx_off    (i64 — 0 = absent)      +120 hmtx_len
+#   +112 hmtx_off    (i64 — 0 = absent)      +120 hmtx_len (what the file holds of it: rekha_find_metrics)
 #   +128 cmap_off    (i64 — 0 = absent)      +136 cmap_len
 #   +144 cmap_sub    (i64 — absolute offset of the chosen subtable, its header and arrays validated
 #                     inside the cmap extent; 0 = none usable)
@@ -135,8 +141,8 @@ fn rekha_rd_i8(buf, off): i64 {
 #                     format 8/12/13 numGroups, format 10 numChars, format 2 its sub-headers, format 0
 #                     256; 0 when cmap_sub is 0)
 #   +160 cmap_first  (i64 — format 6 firstCode, format 10 startCharCode; 0 otherwise)
-#   +168 cmap_kind   (i64 — the subtable format (0/2/4/6/8/10/12/13), + 0x20000 for a format 4 whose
-#                     segments are UNSORTED (FreeType's linear lookup, 1.1.2), + 0x10000 when it came from a
+#   +168 cmap_kind   (i64 — the subtable format (0/2/4/6/8/10/12/13), + 0x20000 for a format 4 looked up
+#                     segment by segment (rekha_cmap_f4_slow), + 0x10000 when it came from a
 #                     (3,0) SYMBOL record, whose lookups also try U+F000 + cp; 0 when cmap_sub is 0)
 #   ---- CFF (cff.cyr) — all 0 unless sfntVersion is 'OTTO' and the 'CFF ' table resolves ----
 #   +176 cff_cs      (i64 — absolute offset of the CharStrings INDEX; 0 = no usable CFF outlines)
@@ -151,11 +157,13 @@ fn rekha_rd_i8(buf, off): i64 {
 #   +264 cff2_vstore (i64 — that table's ItemVariationStore, 0 = none)
 #   +272 fvar_axes  (i64 — the axis record array of `fvar`, 0 = the font has no usable axes)
 #   +280 axis_count  +288 axis_size (fvar's own axisSize, so a longer record still indexes right)
-#   +296 avar        (i64 — the avar table, 0 = none)   +304 file_len (bounds every variation read)
+#   +296 avar        (i64 — the avar table, 0 = none)   +304 file_len (bounds the CFF2 store)
 #   +312 var_coords  (i64 — normalized coordinates, one 16.16 per axis; 0 until an axis is set)
-#   +320 var_scalars (i64 — one 16.16 scalar per region of the CFF2 variation store; 0 until set)
+#   +320 var_scalars (i64 — one 16.16 scalar per region of the CFF2 variation store; 0 until set. In the 32
+#                      bytes before it, that store's region count and the scalar arrays of HVAR, VVAR and
+#                      MVAR: rekha_var_build_scalars, src/var.cyr)
 #   +336 gvar        (i64 — the 'gvar' table, 0 = the font has none)
-#   +344 gvar_scratch (i64 — the per-glyph delta / touched scratch, allocated on first use)
+#   +344 gvar_scratch (i64 — the per-glyph delta / touched scratch, allocated by rekha_var_set_axis)
 #   +352 file_len     (again, so gvar's reads are bounded without another indirection). 0.4.12.
 #   +360 cff_mtx_on  (i64 — 1 when the CFF / CFF2 FontMatrix is NOT the identity once folded with
 #                      unitsPerEm, so the charstring point store has to transform. 0 = nothing to
@@ -299,7 +307,7 @@ fn rekha_err_out(out, code): i64 {
 # @public — open face `index` and say WHY when it will not. `err_out` is a caller-supplied i64 slot
 # (or 0 to ignore); on failure it gets a RekhaErrCode, on success REKHA_OK.
 # ⛔ THE OPEN FAMILY CANNOT USE `rekha_font_error`: there is no handle yet, which is the whole
-# failure. So these take a slot rather than rekha owning one — six functions rather than a global,
+# failure. So these take a slot rather than rekha owning one — two functions rather than a global,
 # and rekha stays reentrant.
 public fn rekha_font_open_index_why(buf, len, index, err_out): i64 {
     rekha_err_out(err_out, REKHA_OK);
@@ -322,9 +330,9 @@ public fn rekha_font_open_index_why(buf, len, index, err_out): i64 {
     var ver = rekha_rd_u32(buf, base);
     if (ver != REKHA_SFNT_VER_TT) {
         if (ver != REKHA_SFNT_VER_TRUE) {
-            # ⚠ UNSUPPORTED, not BAD_SFNT: a `wOFF`, a `ttcf` asked for at a bad index, or a
-            # PostScript Type 1 is a real font rekha does not open, and a caller that hears
-            # "unsupported" can try another entry point. "Corrupt" would send it away.
+            # ⚠ UNSUPPORTED, not BAD_SFNT: a `wOFF` or a PostScript Type 1 is a real font rekha
+            # does not open here, and a caller that hears "unsupported" can try another entry
+            # point. "Corrupt" would send it away.
             if (ver != REKHA_SFNT_VER_OTTO) { return rekha_err_out(err_out, REKHA_ERR_UNSUPPORTED); }
         }
     }
@@ -354,7 +362,7 @@ public fn rekha_font_open_why(buf, len, err_out): i64 {
     return rekha_font_open_index_why(buf, len, 0, err_out);
 }
 
-# Fill the table cache (+40..+359) of a RekhaFont whose +0..+32 header fields are set.
+# Fill the table cache (+40 to the end) of a RekhaFont whose +0..+32 header fields are set.
 # Every table goes through rekha_find_table_len (extent rule) and, where a fixed field is read,
 # a minimum declared length. Stack cell only — 0 B of heap.
 fn rekha_font_resolve(f): i64 {
@@ -404,7 +412,7 @@ fn rekha_font_resolve(f): i64 {
     store64(f + 96, hhea);
     store64(f + 104, nhm);
 
-    store64(f + 112, rekha_find_table_len(f, REKHA_TAG_HMTX, &c));
+    store64(f + 112, rekha_find_metrics(f, REKHA_TAG_HMTX, &c));
     store64(f + 120, load64(&c));
     store64(f + 128, rekha_find_table_len(f, REKHA_TAG_CMAP, &c));
     store64(f + 136, load64(&c));
@@ -431,8 +439,23 @@ fn rekha_font_resolve(f): i64 {
 # bytes, its declared length stored at `len_out`; 0 (and a 0 length) when absent or lying. The
 # question to ask before reading a table rekha does not parse.
 public fn rekha_find_table_len(f, tag, len_out): i64 {
+    var c: i64[1];
+    if (len_out == 0) { len_out = &c; }                 # the length is not wanted (1.2.6: it faulted)
     store64(len_out, 0);
     if (f == 0) { return 0; }
+    return rekha_find_extent(f, tag, len_out, 0);
+}
+
+# `hmtx` or `vmtx`: a declared length that passes the file's end is what the file holds from there, down to a
+# whole number of long metrics, as FreeType has it (tt_face_load_font_dir spares these two), and none at all is no
+# table. Through 1.2.5 such a table was absent, and a file cut 6 bytes short lost every advance to the last glyph's.
+fn rekha_find_metrics(f, tag, len_out): i64 {
+    store64(len_out, 0);
+    return rekha_find_extent(f, tag, len_out, 1);
+}
+
+# The directory walk of both, `clip` telling them apart.
+fn rekha_find_extent(f, tag, len_out, clip): i64 {
     var buf = rekha_font_data(f);
     var len = rekha_font_len(f);
     var n = rekha_font_num_tables(f);
@@ -450,7 +473,11 @@ public fn rekha_find_table_len(f, tag, len_out): i64 {
             # lower — a shared table may precede this face's directory — and the overlap test is
             # what still refuses a table running through the face's own header and directory.
             if (off < minoff) { return 0; }
-            if (off + tlen > len) { return 0; }
+            if (off + tlen > len) {
+                if (clip == 0 || off > len) { return 0; }
+                tlen = (len - off) & (0 - 4);
+                if (tlen == 0) { return 0; }
+            }
             if (off < dir_end && off + tlen > dir - REKHA_SFNT_OFFTAB_LEN) { return 0; }
             store64(len_out, tlen);
             return off;
@@ -461,11 +488,9 @@ public fn rekha_find_table_len(f, tag, len_out): i64 {
 }
 
 # @public — like rekha_find_table_len, offset only: the table's byte offset, or 0 if the
-# tag is absent or its entry breaks the extent rule. One directory walk; the
-# discarded length lives in a stack cell (0 B of heap).
+# tag is absent or its entry breaks the extent rule. One directory walk, 0 B of heap.
 public fn rekha_find_table(f, tag): i64 {
-    var c: i64[1];
-    return rekha_find_table_len(f, tag, &c);
+    return rekha_find_table_len(f, tag, 0);
 }
 
 # ================================================================
@@ -484,7 +509,7 @@ public fn rekha_find_table(f, tag): i64 {
 # time, invisibly, for the sake of a diagnostic. Two threads drawing two fonts keep their own
 # answers this way, and the only cost is one slot in a record that already caches twenty tables.
 # ⚠ THE OPEN FAMILY CANNOT USE IT: `rekha_font_open` fails before there is a handle to write to.
-# Those have `_why` twins that take a caller's i64 slot instead — six functions, not ninety-four.
+# Two of them have `_why` twins that take a caller's i64 slot instead.
 #
 # ⛔ CLEARED AT THE TOP OF EVERY PUBLIC CALL THAT CAN SET IT, so it describes the call that just
 # returned and not a stale failure from three calls ago. The cost is one store; the readers it sits
@@ -605,27 +630,32 @@ public fn rekha_num_h_metrics(font): i64 {
     return load64(font + 104);
 }
 
+# The i16 at `off` of hhea. 0 for a 0 handle or an absent / short hhea; hhea_off is non-zero only when the table
+# declares >= 36 B, so every field below is inside it.
+fn rekha_hhea_i16(font, off): i64 {
+    if (font == 0) { return 0; }
+    var hhea = load64(font + 96);
+    if (hhea == 0) { return 0; }
+    return rekha_rd_i16(load64(font), hhea + off);
+}
+
+# ...plus its MVAR delta, which only the three caret fields have. No hhea, no delta: 0.
+fn rekha_hhea_caret(font, off, tag): i64 {
+    if (font == 0) { return 0; }
+    if (load64(font + 96) == 0) { return 0; }
+    return rekha_hhea_i16(font, off) + rekha_mvar_delta(font, tag);
+}
+
 # @public — hhea.ascender, in design units (rekha_descender and rekha_line_gap below are its
 # siblings; all three read the same way).
 # ⚠ `descender` is NEGATIVE in every well-formed font (it measures downward from the baseline);
 # returning it signed rather than as a magnitude is deliberate, so `asc - desc + gap` is the line
 # height without the caller having to know which way it points.
-# Each returns 0 for a 0 handle or an absent / short hhea; hhea_off is non-zero only when the
-# table declares >= 36 B, so +4..+9 are inside it.
-public fn rekha_ascender(font): i64 {
-    if (font == 0) { return 0; }
-    var hhea = load64(font + 96);
-    if (hhea == 0) { return 0; }
-    return rekha_rd_i16(load64(font), hhea + 4);
-}
+# Each returns 0 for a 0 handle or an absent / short hhea.
+public fn rekha_ascender(font): i64 { return rekha_hhea_i16(font, 4); }
 
 # @public — hhea.descender, in design units; NEGATIVE in a well-formed font (see rekha_ascender).
-public fn rekha_descender(font): i64 {
-    if (font == 0) { return 0; }
-    var hhea = load64(font + 96);
-    if (hhea == 0) { return 0; }
-    return rekha_rd_i16(load64(font), hhea + 6);
-}
+public fn rekha_descender(font): i64 { return rekha_hhea_i16(font, 6); }
 
 # @public — the caret slope's rise (rekha_caret_slope_run is the run, rekha_caret_offset the
 # offset from the caret's intersection with the baseline). All three in hhea, all three varying
@@ -633,36 +663,16 @@ public fn rekha_descender(font): i64 {
 # of 0 is upright: the pair is a vector, not an angle, and `run` is the one that carries the lean.
 # ⚠ They are hhea's, not OS/2's. `rekha_italic_angle` in post.cyr says the same thing in degrees
 # and does not vary; the two need not agree, and a font that leans says so in both.
-public fn rekha_caret_slope_rise(font): i64 {
-    if (font == 0) { return 0; }
-    var hhea = load64(font + 96);
-    if (hhea == 0) { return 0; }
-    return rekha_rd_i16(load64(font), hhea + 18) + rekha_mvar_delta(font, REKHA_MVAR_HCRS);
-}
+public fn rekha_caret_slope_rise(font): i64 { return rekha_hhea_caret(font, 18, REKHA_MVAR_HCRS); }
 
 # @public — the caret slope's run, hhea + MVAR (see rekha_caret_slope_rise).
-public fn rekha_caret_slope_run(font): i64 {
-    if (font == 0) { return 0; }
-    var hhea = load64(font + 96);
-    if (hhea == 0) { return 0; }
-    return rekha_rd_i16(load64(font), hhea + 20) + rekha_mvar_delta(font, REKHA_MVAR_HCRN);
-}
+public fn rekha_caret_slope_run(font): i64 { return rekha_hhea_caret(font, 20, REKHA_MVAR_HCRN); }
 
 # @public — the caret offset, hhea + MVAR (see rekha_caret_slope_rise).
-public fn rekha_caret_offset(font): i64 {
-    if (font == 0) { return 0; }
-    var hhea = load64(font + 96);
-    if (hhea == 0) { return 0; }
-    return rekha_rd_i16(load64(font), hhea + 22) + rekha_mvar_delta(font, REKHA_MVAR_HCOF);
-}
+public fn rekha_caret_offset(font): i64 { return rekha_hhea_caret(font, 22, REKHA_MVAR_HCOF); }
 
 # @public — hhea.lineGap, in design units (see rekha_ascender).
-public fn rekha_line_gap(font): i64 {
-    if (font == 0) { return 0; }
-    var hhea = load64(font + 96);
-    if (hhea == 0) { return 0; }
-    return rekha_rd_i16(load64(font), hhea + 8);
-}
+public fn rekha_line_gap(font): i64 { return rekha_hhea_i16(font, 8); }
 
 # @public — the advance width of glyph `gid`, in font DESIGN UNITS (unitsPerEm space).
 # Returns 0 if the glyph has no readable metric — a 0 handle, hhea/hmtx absent, numberOfHMetrics 0,
@@ -769,7 +779,7 @@ public fn rekha_glyph_advance_px(font, gid, px_size): i64 {
 # ⭐ THIS IS THE ONE TO ACCUMULATE. Summing per-glyph-rounded pixel advances still drifts — each
 # rounding is off by up to half a pixel and the errors add. Sum the 16.16 advances into the pen and
 # round the pen once when placing a glyph; the run width is then exact to 1/65536 px per glyph.
-# adv <= 65535, so the product fits i64 for any px_size below 2^31.
+# An advance is a u16 and an HVAR delta of at most 2^20, so the product fits i64 for any px_size below 2^26.
 public fn rekha_glyph_advance_fx(font, gid, px_size): i64 {
     var upem = rekha_units_per_em(font);
     if (upem <= 0) { return 0; }

@@ -5,9 +5,9 @@
 # bearing, and — because a glyph's vertical origin is not where its outline starts — the y the pen
 # sits at before it draws. None of it is derivable from the horizontal metrics.
 #
-# ⭐ AND IT CLOSES MVAR. `vasc`, `vdsc`, `vlgp`, `vcrs`, `vcrn` and `vcof` were the last six tags
-# with nowhere to land, so with 0.6.7 **every one of MVAR's 28 tags lands on the field the spec
-# names**. ⚠ 0.6.4's note said four; it is six, and this is the correction.
+# MVAR's `vasc`, `vdsc`, `vlgp`, `vcrs`, `vcrn` and `vcof` land here. ⛔ 0.6.7 said that was all of MVAR: it was
+# 28 tags of the 38 the spec lists. 'gsp0' .. 'gsp9', the size limits of gasp, landed in 1.2.6
+# (rekha_gasp_behavior, src/hint.cyr).
 #
 # ⚠ HORIZONTAL IS STILL THE DEFAULT AND THE TESTED PATH. rekha names horizontal metrics as its
 # shipped scope (0.3.6) and no AGNOS consumer lays out vertical text today. This is here because it
@@ -65,7 +65,7 @@ fn rekha_vert_resolve(f): i64 {
     # entry with length 0 (tt_face_lookup_table, ref2143/ttload.c:80-88) so that its vmtx never
     # loads and vertical_info stays 0: the readers below answer as with no table, and the hinted
     # loader's vertical phantoms (src/hint.cyr rekha_hint_vmetrics) fall to OS/2 or hhea.
-    var vm = rekha_find_table_len(f, REKHA_TAG_VMTX, &c);
+    var vm = rekha_find_metrics(f, REKHA_TAG_VMTX, &c);
     if (load64(&c) > 0) {
         store64(f + 624, vm);
         store64(f + 632, load64(&c));
@@ -133,34 +133,11 @@ public fn rekha_num_v_metrics(font): i64 {
     return load64(font + 616);
 }
 
-# One VVAR delta for `gid` through the map at header offset `moff`. 0 when there is no VVAR, no
-# axis is set, or anything about the store refuses.
+# One VVAR delta for `gid` through the map at header offset `moff` (rekha_row_delta, src/hvar.cyr). 0 when
+# there is no VVAR, no axis is set, or anything about the store refuses.
 fn rekha_vvar_delta(font, gid, moff): i64 {
     if (font == 0) { return 0; }
-    if (gid < 0) { return 0; }
-    var vv = load64(font + 656);
-    if (vv == 0) { return 0; }
-    if (rekha_var_live(font) == 0) { return 0; }
-    var buf = load64(font);
-    var end = load64(font + 664);
-    var ivs = vv + rekha_rd_u32(buf, vv + 4);
-    if (ivs < vv) { return 0; }
-    var pair: i64[2];
-    store64(&pair, 0);
-    store64(&pair + 8, gid);
-    var mo = rekha_rd_u32(buf, vv + moff);
-    # ⛔ ONLY THE ADVANCE MAP IS IMPLICIT. The spec lets the advance-height map be NULL (glyph id =
-    # row); side-bearing and vertical-origin variation data are optional and, when present, NEED a
-    # map — so a NULL tsb / vOrg map means that metric does not vary. HVAR's lsb reader has had this
-    # rule since 0.8.2 (src/hvar.cyr, rekha_hvar_lsb_delta); VVAR, from 0.6.7, applied the advance
-    # rows to the tsb and the origin instead (1.1.2 audit).
-    if (mo == 0 && moff != 8) { return 0; }
-    if (mo != 0) {
-        if (rekha_dsim(font, vv + mo, end, gid, &pair) == 0) { return 0; }
-    }
-    var d: i64[1];
-    if (rekha_ivs_delta(font, ivs, end, load64(&pair), load64(&pair + 8), &d) == 0) { return 0; }
-    return load64(&d);
+    return rekha_row_delta(font, REKHA_IVS_VVAR, gid, moff);
 }
 
 # @public — `gid`'s advance height, in design units, varying through VVAR. 0 when the font has no

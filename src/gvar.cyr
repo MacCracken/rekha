@@ -16,7 +16,7 @@
 #   ⚠ A 16-bit offset is stored HALVED, so it is doubled on the way in.
 # GlyphVariationData: tupleVariationCount u16 (bits 0-11 the count, 0x8000 SHARED_POINT_NUMBERS) ·
 #   dataOffset u16 · that many TupleVariationHeaders · then the serialized data.
-# TupleVariationHeader: variationDataSize u16 · tupleIndex u16 (bits 0-11 a shtup-tuple index,
+# TupleVariationHeader: variationDataSize u16 · tupleIndex u16 (bits 0-11 a shared-tuple index,
 #   0x8000 EMBEDDED_PEAK_TUPLE, 0x4000 INTERMEDIATE_REGION, 0x2000 PRIVATE_POINT_NUMBERS) · then the
 #   embedded peak and intermediate tuples the flags call for, each axisCount F2Dot14.
 #
@@ -32,25 +32,28 @@
 # caller decides per FreeType's own rule which of them stand (none of pp1 / pp2 on a face with
 # HVAR, none of pp3 / pp4 with VVAR, ref2143/ttgxvar.c:4671-4684).
 #
-# ⛔ WHAT IS REFUSED — and a refusal here leaves the outline at its DEFAULT, never half-varied:
-#   - a major version other than 1, or a header, offset array or data slice outside the table;
-#   - a glyph whose variation data claims more points than the glyph has (+ 4 phantom);
+# ⛔ WHAT IS REFUSED. The TABLE, which then varies nothing: a major version other than 1, an axis count that is
+# not fvar's, a header, offset array or shared tuple outside it, offsets that run backwards. The GLYPH, at an
+# instance only — empty, REKHA_ERR_BAD_GLYF "gvar", never half-varied:
+#   - a record outside the table, or a tuple outside its record;
 #   - a packed point-number or delta run that would read past its tuple's declared size;
-#   - a shtup-tuple index past sharedTupleCount.
+#   - a shared-tuple index past sharedTupleCount.
+# ⛔ Through 1.2.5 those three drew the DEFAULT instance with REKHA_OK: a regular letter in a bold line, and
+# nothing to tell it from a glyph that does not vary (ADR 0002). FreeType fails the glyph for a bad header or
+# index. ⭐ A point number past the glyph's is NOT one: the number is passed over with its delta, as FreeType
+# and HarfBuzz have it (1.2.6; it cost the glyph every tuple before).
 
 var REKHA_TAG_GVAR = 0x67766172;   # 'gvar'
-# Tuples applied to one glyph. The format allows 4,095; no real font is near it, and the cap bounds
-# the work one rekha_load_glyph can be made to do.
-var REKHA_GVAR_MAXTUPLE = 512;
 
 # ================================================================
 # The two packed formats
 # ================================================================
 
-# Packed point numbers (OpenType "Packed Point Numbers"). Writes the indices to `out` and their
+# Packed point numbers (OpenType "Packed Point Numbers"). Writes the indices to `out`, which holds
+# REKHA_GVAR_SCRATCH of them — ⚠ whatever they are: the caller skips one past its glyph — and their
 # count to `cnt_out`; a count of 0 in the font means ALL points, which is passed on as -1 because it
 # is a different thing from naming none. Returns the offset past the data, or 0 - 1.
-fn rekha_gvar_points(buf, p, end, out, maxpts, cnt_out): i64 {
+fn rekha_gvar_points(buf, p, end, out, cnt_out): i64 {
     store64(cnt_out, 0);
     if (p >= end) { return 0 - 1; }
     var n = load8(buf + p);
@@ -64,7 +67,8 @@ fn rekha_gvar_points(buf, p, end, out, maxpts, cnt_out): i64 {
         store64(cnt_out, 0 - 1);
         return p;
     }
-    if (n > maxpts) { return 0 - 1; }
+    # a number may repeat, so there may be more of them than the glyph has points: the lists hold this many
+    if (n > REKHA_GVAR_SCRATCH) { return 0 - 1; }
     var got = 0;
     var acc = 0;
     while (got < n) {
@@ -85,7 +89,7 @@ fn rekha_gvar_points(buf, p, end, out, maxpts, cnt_out): i64 {
                 acc = acc + load8(buf + p);
                 p = p + 1;
             }
-            if (acc >= maxpts) { return 0 - 1; }
+            acc = acc & 65535;                           # a u16 in the format, and in FreeType
             store64(out + got * 8, acc);
             got = got + 1;
             k = k + 1;
@@ -136,29 +140,51 @@ fn rekha_gvar_deltas(buf, p, end, out, n): i64 {
 # IUP — inferring the points a tuple did not name
 # ================================================================
 
-# One coordinate of one untouched point, given its nearest touched neighbours `a` (before) and `b`
-# (after) in contour order. `c*` are the DEFAULT coordinates, `d*` the deltas already decided.
+# One coordinate of the untouched points strictly between two touched ones, `a` and `b`, of the contour of `n`
+# points starting at `first`: forward from a, wrapping. `cs` are the DEFAULT coordinates, `ds` the deltas in 16.16.
+# Below both neighbours' coordinates a point takes the lower one's delta, above both the higher one's, and
+# between them it keeps its place in proportion — in FreeType's arithmetic, to the bit (tt_delta_interpolate):
+# where the neighbours went, as one ratio of where they were, rounded to 16.16, times how far along the point is.
 # ⛔ The equal-coordinate case is not a degenerate rounding worry, it is a rule: when the two
 # neighbours sit at the same coordinate the point cannot be placed between them, so it takes their
-# shtup delta if they agree and NOTHING if they disagree.
-fn rekha_gvar_iup1(cp, ca, cb, da, db): i64 {
-    if (ca == cb) {
-        if (da == db) { return da; }
-        return 0;
+# shared delta if they agree and NOTHING if they disagree.
+fn rekha_gvar_iup_span(cs, ds, first, n, a, b): i64 {
+    var lo = load64(cs + (first + a) * 8);
+    var hi = load64(cs + (first + b) * 8);
+    var dlo = load64(ds + (first + a) * 8);
+    var dhi = load64(ds + (first + b) * 8);
+    if (lo > hi) {
+        var t = lo;
+        lo = hi;
+        hi = t;
+        t = dlo;
+        dlo = dhi;
+        dhi = t;
     }
-    var lo = ca;
-    var hi = cb;
-    var dlo = da;
-    var dhi = db;
-    if (ca > cb) {
-        lo = cb;
-        hi = ca;
-        dlo = db;
-        dhi = da;
+    var scale = 0;
+    if (lo == hi) {
+        if (dlo != dhi) {
+            dlo = 0;
+            dhi = 0;
+        }
+    } else {
+        var den = (hi - lo) << 16;
+        var num = den + dhi - dlo;
+        scale = ((sd_abs(num) << 16) + den / 2) / den;
+        if (num < 0) { scale = 0 - scale; }
     }
-    if (cp <= lo) { return dlo; }
-    if (cp >= hi) { return dhi; }
-    return dlo + rekha_fx_mul(dhi - dlo, rekha_fx_div((cp - lo) << 16, (hi - lo) << 16));
+    var k = a + 1;
+    if (k >= n) { k = 0; }
+    while (k != b) {
+        var c = load64(cs + (first + k) * 8);
+        var d = dhi;
+        if (c < hi) { d = dlo + (c - lo) * (scale - 65536); }
+        if (c <= lo) { d = dlo; }
+        store64(ds + (first + k) * 8, d);
+        k = k + 1;
+        if (k >= n) { k = 0; }
+    }
+    return 0;
 }
 
 # Fill in the untouched points of one contour [first, last]. `tch` is one byte per point.
@@ -190,23 +216,11 @@ fn rekha_gvar_iup_contour(xs, ys, dx, dy, tch, first, last): i64 {
             if (span > n) { return 0; }
         }
         # everything strictly between a and b, going forward and wrapping
-        var k = a + 1;
-        if (k >= n) { k = 0; }
-        while (k != b) {
-            var pi = first + k;
-            var ai = first + a;
-            var bi = first + b;
-            store64(dx + pi * 8, rekha_gvar_iup1(load64(xs + pi * 8), load64(xs + ai * 8),
-                load64(xs + bi * 8), load64(dx + ai * 8),
-                load64(dx + bi * 8)));
-            store64(dy + pi * 8, rekha_gvar_iup1(load64(ys + pi * 8), load64(ys + ai * 8),
-                load64(ys + bi * 8), load64(dy + ai * 8),
-                load64(dy + bi * 8)));
-            k = k + 1;
-            if (k >= n) { k = 0; }
-            seen = seen + 1;
+        if (span > 0) {
+            rekha_gvar_iup_span(xs, dx, first, n, a, b);
+            rekha_gvar_iup_span(ys, dy, first, n, a, b);
         }
-        seen = seen + 1;
+        seen = seen + span + 1;
         a = b;
         if (a == t0) { seen = n; }
     }
@@ -239,9 +253,8 @@ fn rekha_gvar_scalar(font, naxes, pk, st, en): i64 {
         }
         var v = 0;
         if (a < load64(font + 280)) { v = load64(coords + a * 8); }
-        var fct = rekha_var_axis_factor(v, lo, peak, hi);
-        if (fct < 0) { return 0; }
-        if (fct != REKHA_VAR_ONE) { scalar = rekha_fx_mul(scalar, fct); }
+        scalar = rekha_var_axis_factor(scalar, v, lo, peak, hi);
+        if (scalar < 0) { return 0; }
         a = a + 1;
     }
     return scalar;
@@ -257,10 +270,15 @@ var REKHA_GVAR_UNITS = 65;          # + one i64 after them: the work budget left
 # ⛔ THE WORK BUDGET. Every tuple that applies costs a pass over all np + 4 points (zero, IUP,
 # accumulate) whatever it names, so a 7-byte tuple buys a full pass and 512 of them on a
 # 4,096-point glyph cost ~65 ms — four times over in a composite of four such children
-# (1.1.2 audit, 262 ms for 12 KB of font). One load may spend REKHA_GVAR_MAXWORK point-passes:
-# exactly what the largest simple glyph at the tuple cap needs, so no glyph that loads alone is
-# refused, and a composite may not multiply it. Past it the load is refused, OOM "gvar budget".
-var REKHA_GVAR_MAXWORK = 2099200;   # REKHA_GVAR_MAXTUPLE * REKHA_GVAR_SCRATCH
+# (1.1.2 audit, 262 ms for 12 KB of font). ⛔ And one that does NOT apply still costs a walk over the axes to
+# find that out (1.2.6): 4,372 bytes of font, 63 copies of a square with 512 tuples over 64 axes, spent 316 ms a
+# load and none of the budget. So a tuple is charged one for each axis, and when it applies np + 4 more, or as many
+# as it names points when that is more, which are all about the same work. One load may spend
+# REKHA_GVAR_MAXWORK: 512 tuples of 64 axes applied to 4,096 points. A composite may not multiply it. Past it the
+# load is refused, OOM "gvar budget".
+# ⭐ This is the only limit on tuples since 1.2.6. There was a count of 512 as well, and a glyph with one more
+# drew its default instance without a word; the format allows 4,095.
+var REKHA_GVAR_MAXWORK = 2131968;   # 512 * (REKHA_VAR_MAXAXES + REKHA_GVAR_SCRATCH)
 
 fn rekha_gvar_scratch(font): i64 {
     var sc = load64(font + 344);
@@ -283,13 +301,18 @@ fn rekha_gvar_budget_reset(font): i64 {
 
 # Apply `gvar` to a glyph whose points glyf.cyr has already decoded into xs / ys, with `nc` contours
 # ending at `eps`. Returns 1 when the outline was varied, 0 when it was left exactly as it was —
-# which covers "no gvar", "no axes set", "this glyph has no variation data" and every refusal — and
+# which covers "no gvar", "no axes set" and "this glyph has no variation data" — and
 # -1 when the scratch could not be allocated, which the CALLER refuses (REKHA_ERR_OOM): drawing the
 # default instance in place of the varied one is a plausible wrong glyph (1.1.2 audit). -2 when the
-# load's work budget ran out; the code (OOM "gvar budget") is already set and the caller refuses.
+# load's work budget ran out and -3 when the glyph's record is malformed (1.2.6); the code is already set
+# (OOM "gvar budget", BAD_GLYF "gvar") and the caller refuses.
 # ⛔ A refusal never half-varies: every tuple's scaled deltas are summed in the scratch, and the sum
 # is added to xs / ys only once the LAST tuple has been read in full. Through 1.1.1 each tuple was
 # added as it was read, so a later tuple's refusal left the earlier ones applied (1.1.2 audit).
+# ⭐ AND IT IS ROUNDED ONCE, THERE (1.2.6): delta x scalar is exact in 16.16 and stays so through IUP and the
+# sum, "any rounding be done at the last point" (the spec), as FreeType does. Through 1.2.5 IUP rounded each
+# inferred delta to a unit and every tuple was rounded again, so at an instance between the masters nearly
+# every real font's outline was up to four units off: AdwaitaSans at wght 444, 54,564 of 100,508 points.
 fn rekha_gvar_apply(font, gid, xs, ys, np, nc, eps): i64 {
     return rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, np);
 }
@@ -309,7 +332,7 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     var naxes = rekha_rd_u16(buf, gvar + 4);
     if (naxes < 1 || naxes > REKHA_VAR_MAXAXES) { return 0; }
     var nshared = rekha_rd_u16(buf, gvar + 6);
-    var shtup = gvar + rekha_rd_u32(buf, gvar + 8);
+    var peaks = gvar + rekha_rd_u32(buf, gvar + 8);      # the shared tuples, inside the table since open
     var ngl = rekha_rd_u16(buf, gvar + 12);
     var longoff = rekha_rd_u16(buf, gvar + 14) & 1;
     var darray = gvar + rekha_rd_u32(buf, gvar + 16);
@@ -328,17 +351,17 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     if (o1 <= o0) { return 0; }                          # this glyph simply does not vary
     var gs = darray + o0;
     var ge = darray + o1;
-    if (ge > end || gs < darray) { return 0; }
-    if (gs + 4 > ge) { return 0; }
-    if (nshared > 0) {
-        if (shtup + nshared * naxes * 2 > end) { return 0; }
+    if (ge > end) { return rekha_gvar_bad(font); }
+    if (gs + 4 > ge) {                                   # no tuple, said in two bytes: FreeType and HarfBuzz take it
+        if (gs + 2 == ge && (rekha_rd_u16(buf, gs) & 4095) == 0) { return 0; }
+        return rekha_gvar_bad(font);
     }
 
     var tvc = rekha_rd_u16(buf, gs);
     var ntup = tvc & 4095;
-    if (ntup < 1 || ntup > REKHA_GVAR_MAXTUPLE) { return 0; }
+    if (ntup < 1) { return 0; }
     var dstart = gs + rekha_rd_u16(buf, gs + 2);
-    if (dstart > ge || dstart < gs) { return 0; }
+    if (dstart > ge) { return rekha_gvar_bad(font); }
 
     var total = np + 4;                                  # the four phantom points ride along
     if (total > REKHA_GVAR_SCRATCH) { return 0; }
@@ -362,7 +385,7 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
         z = z + 1;
     }
 
-    # shtup point numbers, when the glyph declares them, come first in the serialized data
+    # shared point numbers, when the glyph declares them, come first in the serialized data
     var sp = dstart;
     var scnt: i64[1];
     # ⛔ -1 IS "ALL POINTS", and it is the right DEFAULT, not just what an explicit count of 0
@@ -374,21 +397,20 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     # private points names nothing, and FreeType (ttgxvar.c:4289, 4522, 4534) and fontTools both
     # skip it. Through 1.1.1 rekha applied it to every point (1.1.2 audit). -2 marks "none".
     store64(&scnt, 0 - 2);
-    var shpts = sc + REKHA_GVAR_SCRATCH * 25;            # only read when a tuple is private
+    var own = sc + REKHA_GVAR_SCRATCH * 25;              # a tuple's private list
     if ((tvc & 32768) != 0) {
         store64(&scnt, 0 - 1);
-        sp = rekha_gvar_points(buf, sp, ge, pts, total, &scnt);
-        if (sp < 0) { return 0; }
+        sp = rekha_gvar_points(buf, sp, ge, pts, &scnt);
+        if (sp < 0) { return rekha_gvar_bad(font); }
     }
     var shared_cnt = load64(&scnt);
-    var shared_at = sp;                                  # where the per-tuple data begins
 
     var hdr = gs + 4;
     var data = sp;
     var varied = 0;
     var t = 0;
     while (t < ntup) {
-        if (hdr + 4 > ge) { return 0; }
+        if (hdr + 4 > ge) { return rekha_gvar_bad(font); }
         var dsize = rekha_rd_u16(buf, hdr);
         var tidx = rekha_rd_u16(buf, hdr + 2);
         hdr = hdr + 4;
@@ -398,8 +420,8 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
             hdr = hdr + naxes * 2;
         } else {
             var si = tidx & 4095;
-            if (si >= nshared) { return 0; }
-            pk = shtup + si * naxes * 2;
+            if (si >= nshared) { return rekha_gvar_bad(font); }
+            pk = peaks + si * naxes * 2;
         }
         var st = 0;
         var en = 0;
@@ -408,33 +430,34 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
             en = hdr + naxes * 2;
             hdr = hdr + naxes * 4;
         }
-        if (hdr > ge) { return 0; }
         var dend = data + dsize;
-        if (dend > ge) { return 0; }
+        if (hdr > ge) { return rekha_gvar_bad(font); }
 
+        # each step is charged BEFORE the work it pays for
+        if (rekha_gvar_spend(font, wk, naxes) == 0) { return 0 - 2; }
         var scalar = rekha_gvar_scalar(font, naxes, pk, st, en);
         # a tuple with no points of its own in a glyph that shares none: nothing to apply
         if ((tidx & 8192) == 0 && shared_cnt == 0 - 2) { scalar = 0; }
         if (scalar != 0) {
-            # charged BEFORE the pass it pays for
-            var left = load64(wk) - total;
-            if (left < 0) {
-                rekha_fail(font, REKHA_ERR_OOM, "gvar budget");
-                return 0 - 2;
-            }
-            store64(wk, left);
+            # the data of a tuple that does not apply is never read, so only here must it be the record's
+            if (dend > ge) { return rekha_gvar_bad(font); }
+            if (rekha_gvar_spend(font, wk, total) == 0) { return 0 - 2; }
             var q = data;
             var cnt = shared_cnt;
             var plist = pts;
             if ((tidx & 8192) != 0) {                    # PRIVATE_POINT_NUMBERS
-                q = rekha_gvar_points(buf, q, dend, shpts, total, &scnt);
-                if (q < 0) { return 0; }
+                q = rekha_gvar_points(buf, q, dend, own, &scnt);
+                if (q < 0) { return rekha_gvar_bad(font); }
                 cnt = load64(&scnt);
-                plist = shpts;
+                plist = own;
             }
             var npd = cnt;
             if (cnt < 0) { npd = total; }                # a count of 0 meant ALL points
-            if (npd > total) { return 0; }
+            # ⛔ a list may repeat numbers past the glyph's size, up to 4,100 of them for a glyph of 3 points: what it
+            # names beyond one pass is work too, or 540 KB of font (2 KB compressed) takes 77 s a load
+            if (npd > total) {
+                if (rekha_gvar_spend(font, wk, npd - total) == 0) { return 0 - 2; }
+            }
             var i = 0;
             while (i < total) {
                 store64(dx + i * 8, 0);
@@ -446,9 +469,9 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
             var xd = sc + REKHA_GVAR_SCRATCH * 33;
             var yd = sc + REKHA_GVAR_SCRATCH * 41;
             q = rekha_gvar_deltas(buf, q, dend, xd, npd);
-            if (q < 0) { return 0; }
+            if (q < 0) { return rekha_gvar_bad(font); }
             q = rekha_gvar_deltas(buf, q, dend, yd, npd);
-            if (q < 0) { return 0; }
+            if (q < 0) { return rekha_gvar_bad(font); }
             i = 0;
             while (i < npd) {
                 var pi = i;
@@ -457,14 +480,14 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
                     # ⛔ ADDED, not stored: a packed point number may repeat, and "all of these
                     # deltas must be applied cumulatively" (the spec; FreeType adds, ttgxvar.c:4607).
                     # Through 1.1.1 the last one overwrote the others (1.1.2 audit).
-                    store64(dx + pi * 8, load64(dx + pi * 8) + load64(xd + i * 8));
-                    store64(dy + pi * 8, load64(dy + pi * 8) + load64(yd + i * 8));
+                    store64(dx + pi * 8, load64(dx + pi * 8) + load64(xd + i * 8) * scalar);
+                    store64(dy + pi * 8, load64(dy + pi * 8) + load64(yd + i * 8) * scalar);
                     store8(tch + pi, 1);
                 }
                 i = i + 1;
             }
             # ⭐ IUP, per contour and per tuple: a tuple that named only some points has the rest
-            # inferred BEFORE its deltas are scaled in, not after the tuples are summed — and against
+            # inferred by itself, not after the tuples are summed — and against
             # the DEFAULT outline, which xs / ys still are: the sum goes on after the loop. Through
             # 1.1.1 a second sparse tuple interpolated against points the first had already moved,
             # so the outline depended on tuple order (FreeType's points_org, ref2143/ttgxvar.c).
@@ -479,17 +502,10 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
                     ci = ci + 1;
                 }
             }
-            # rounded per tuple, as before — the one-rounding question is 1.5.1's, not this fix's
             i = 0;
             while (i < nacc) {
-                var ddx = load64(dx + i * 8);
-                var ddy = load64(dy + i * 8);
-                if (ddx != 0) {
-                    store64(accx + i * 8, load64(accx + i * 8) + sd_asr(ddx * scalar + 32768, 16));
-                }
-                if (ddy != 0) {
-                    store64(accy + i * 8, load64(accy + i * 8) + sd_asr(ddy * scalar + 32768, 16));
-                }
+                store64(accx + i * 8, load64(accx + i * 8) + load64(dx + i * 8));
+                store64(accy + i * 8, load64(accy + i * 8) + load64(dy + i * 8));
                 i = i + 1;
             }
             varied = 1;
@@ -500,10 +516,27 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     if (varied == 0) { return 0; }
     var j = 0;
     while (j < napply) {
-        store64(xs + j * 8, load64(xs + j * 8) + load64(accx + j * 8));
-        store64(ys + j * 8, load64(ys + j * 8) + load64(accy + j * 8));
+        store64(xs + j * 8, load64(xs + j * 8) + sd_asr(load64(accx + j * 8) + 32768, 16));
+        store64(ys + j * 8, load64(ys + j * 8) + sd_asr(load64(accy + j * 8) + 32768, 16));
         j = j + 1;
     }
+    return 1;
+}
+
+# A malformed glyph record: named, and -3.
+fn rekha_gvar_bad(font): i64 {
+    rekha_fail(font, REKHA_ERR_BAD_GLYF, "gvar");
+    return 0 - 3;
+}
+
+# Take `n` from the budget at `wk`: 1, or 0 with the refusal named when it is spent.
+fn rekha_gvar_spend(font, wk, n): i64 {
+    var left = load64(wk) - n;
+    if (left < 0) {
+        rekha_fail(font, REKHA_ERR_OOM, "gvar budget");
+        return 0;
+    }
+    store64(wk, left);
     return 1;
 }
 
@@ -515,7 +548,7 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
 # too; no face at hand carries one that is not 0, so the three draw them all alike.
 fn rekha_gvar_origin_delta(font, np): i64 {
     if (load64(font + 416) != 0) { return 0; }
-    return load64(load64(font + 344) + REKHA_GVAR_SCRATCH * 49 + np * 8);
+    return sd_asr(load64(load64(font + 344) + REKHA_GVAR_SCRATCH * 49 + np * 8) + 32768, 16);
 }
 
 # Resolve `gvar` into the RekhaFont cache. Never fails an open.
@@ -533,6 +566,12 @@ fn rekha_gvar_resolve(f): i64 {
     # FreeType refuses the table (ttgxvar.c:1836-1843) so its axes cannot be set at all. Through
     # 1.1.1 tuples were walked over gvar's own count against fvar's coordinates (1.1.2 audit).
     if (rekha_rd_u16(buf, g + 4) != load64(f + 280)) { return 0; }
+    # the shared tuples lie inside the table, or none of it is read: FreeType's rule too. Through 1.2.5 this
+    # was asked for every glyph, and each answered with its default
+    var nshared = rekha_rd_u16(buf, g + 6);
+    if (nshared > 0) {
+        if (g + rekha_rd_u32(buf, g + 8) + nshared * rekha_rd_u16(buf, g + 4) * 2 > gend) { return 0; }
+    }
     # ⛔ AN OFFSET ARRAY THAT RUNS BACKWARDS IS REFUSED, as a backward loca is: through 1.1.1 the
     # glyph after a backward entry started at the lower offset and varied from another glyph's data.
     # FreeType raises such an entry to the running maximum (ttgxvar.c:1901-1923); rekha does not

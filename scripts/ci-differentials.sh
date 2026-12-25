@@ -99,5 +99,9 @@ check corpus-uvs "$python" scripts/uvs_diff.py "$corpus"
 for name in $want; do
     [[ "$known" == *" $name "* ]] || failed+=("no-such-check:$name")
 done
+# an expectation no check above claims is one nobody compares: a check renamed or removed, or a misspelt line
+while IFS= read -r name; do
+    [[ "$known" == *" $name "* ]] || failed+=("unclaimed-expectation:$name")
+done < <(sed -n 's/^\([^#:][^:]*\): .*/\1/p' "$expected" | sort -u)
 echo "$passed passed, ${#failed[@]} failed${failed[*]:+: ${failed[*]}}"
 [ "${#failed[@]}" -eq 0 ] && [ "$passed" -gt 0 ]

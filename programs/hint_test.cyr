@@ -884,6 +884,8 @@ fn check_near(got, want, tol): i64 {
 }
 
 # ================================================================
+fn no_alloc(): i64 { return 0; }
+
 fn main(): i64 {
     FB = alloc(2048);
     PB = alloc(1024);
@@ -2189,8 +2191,27 @@ fn main(): i64 {
     }
     check(rekha_hint_point(pc1, 1, 15, REKHA_PT_CURX), 450);      # pp2 = 600 * 0.75, unrounded
     check(rekha_hint_advance_px(pc1), 7);                          # (450 + 32) & ~63 = 448
+    # ⛔ a path refused leaves the glyph's refusal where it is (1.2.6: it was written over, and the glyph then passed
+    # for a sound one); over a glyph that has none, it goes with the next path
+    sd_alloc_set(&no_alloc);
+    check(rekha_hint_to_sdpath(pc1, 0, 0), 0);
+    sd_alloc_set(0);
+    check(rekha_hint_error(pc1), REKHA_ERR_BAD_HINT);
+    check(rekha_font_error(pf1), REKHA_ERR_OOM);
     var lhp = rekha_hint_to_sdpath(pc1, 0, 0);
     check(lhp != 0, 1);
+    check(rekha_hint_error(pc1), REKHA_ERR_BAD_HINT);
+    check(rekha_font_error(pf1), REKHA_OK);
+    check(rekha_hint_glyph(pc1, 3), 1);
+    sd_alloc_set(&no_alloc);
+    check(rekha_hint_to_sdpath(pc1, 0, 0), 0);
+    sd_alloc_set(0);
+    check(rekha_hint_error(pc1), REKHA_ERR_OOM);
+    check(str_same(rekha_hint_error_detail(pc1), "sdpath"), 1);
+    check(rekha_font_error(pf1), REKHA_ERR_OOM);
+    check(rekha_hint_to_sdpath(pc1, 0, 0) != 0, 1);
+    check(rekha_hint_error(pc1), REKHA_OK);
+    check(rekha_font_error(pf1), REKHA_OK);
     var lup = rekha_outline_to_sdpath(rekha_load_glyph(pf1, 1), 768, 0, 0);   # (12 << 16) / 1024
     check(sd_path_verb_count(lhp), sd_path_verb_count(lup));
     check(sd_path_point_count(lhp), sd_path_point_count(lup));
@@ -2250,7 +2271,11 @@ fn main(): i64 {
     check(rekha_hint_point(ec, 1, 2, REKHA_PT_CURY), 600);
     check(rekha_hint_point(ec, 1, 3, REKHA_PT_CURY), 0 - 150);
     check(rekha_hint_advance_px(ec), 7);
+    # ⛔ and the font's own code is this call's, not an earlier one's (1.2.6; rule 2 of docs/api/README.md)
+    check(rekha_advance_width(xf, 0 - 1), 0);
+    check(rekha_font_error(xf), REKHA_ERR_OTHER);
     var ep = rekha_hint_to_sdpath(ec, 0, 0);
+    check(rekha_font_error(xf), REKHA_OK);
     check(ep != 0, 1);
     check(sd_path_verb_count(ep), 0);
     check(sd_path_point_count(ep), 0);
@@ -2290,6 +2315,35 @@ fn main(): i64 {
     check(rekha_hint_glyph(zcc, 2), 0);
     check(str_same(rekha_hint_error_detail(zcc), "glyph zone cap"), 1);
     check(rekha_hint_outline(zcc), 0);
+    # ⛔ THE BUDGET IS THE LOAD'S (1.2.6). Glyphs 1 and 3 each loop 30,000 times over 20 instructions: 600,001 steps,
+    # which each may take alone, and the composite of the two may not. With a budget for each component, 63 copies
+    # of one such glyph took 26 s, in 2 KB of font.
+    var bk = 1;
+    while (bk < 4) {
+        gp(bk);
+        ge(0xB8); ge(0x75); ge(0x30);                                        # PUSHW 30000
+        var bn = 0;
+        while (bn < 14) { ge(0x18); bn = bn + 1; }
+        ge(0xB0); ge(1); ge(0x61); ge(0x20);                                 # PUSHB 1 SUB DUP
+        ge(0xB8); ge(0xFF); ge(0 - 22); ge(0x23); ge(0x78);                  # PUSHW -22 SWAP JROT
+        bk = bk + 2;
+    }
+    var lbf = syn_open();
+    var lbc = rekha_hint_ctx(lbf, 16);
+    check(rekha_hint_glyph(lbc, 1), 1);
+    check(load64(lbc + HC_BUDGET), REKHA_HINT_BUDGET - 600001);
+    check(rekha_hint_glyph(lbc, 3), 1);
+    check(rekha_hint_glyph(lbc, 2), 0);
+    check(rekha_hint_error(lbc), REKHA_ERR_BAD_HINT);
+    check(str_same(rekha_hint_error_detail(lbc), "instruction budget"), 1);
+    check(rekha_outline_n_points(rekha_hint_outline(lbc)), 17);              # drawn, unhinted
+    gp(3);
+    ge(0x18);
+    lbf = syn_open();
+    lbc = rekha_hint_ctx(lbf, 16);
+    check(rekha_hint_glyph(lbc, 2), 1);
+    check(load64(lbc + HC_BUDGET), REKHA_HINT_BUDGET - 600002);
+    gclear();
     # ⭐ THE PER-LOAD COPY OF THE CONTROL VALUES AND THE STORAGE (D6, ref2143/ttinterp.c:1320-1337,
     # 2777-2795): glyph 1's program WCVTPs entry 2 to 300 (scale 1.0: 300 F26Dot6) and WSes slot 5
     # to 77; the triangle's RCVTs entry 2 into its point 0's x and RSes slot 5 into its point 1's; and
@@ -2558,6 +2612,16 @@ fn main(): i64 {
     check(rekha_var_set_axis(axf, 0, 900 * 65536), 1);
     check(rekha_hint_ppem(axc), 0);
     check(rekha_hint_outline(axc), 0);
+    check(rekha_hint_gid(axc), 0 - 1);
+    # ⛔ and until then there is no size for `prep` to run at (1.2.6: it ran at 0 and answered 1)
+    check(rekha_hint_run_prep(axc), 0);
+    check(rekha_hint_error(axc), REKHA_ERR_OTHER);
+    check(str_same(rekha_hint_error_detail(axc), "ppem"), 1);
+    # ⛔ nor for a glyph: it was drawn from the new outline and the old control values, and answered 1
+    check(rekha_hint_glyph(axc, 1), 0);
+    check(rekha_hint_error(axc), REKHA_ERR_OTHER);
+    check(rekha_font_error(axf), REKHA_ERR_OTHER);
+    check(str_same(rekha_font_error_detail(axf), "ppem"), 1);
     check(rekha_hint_gid(axc), 0 - 1);
     check(rekha_hint_ctx(axf, 16), axc);
     check(rekha_hint_ppem(axc), 16);
@@ -3088,5 +3152,6 @@ fn main(): i64 {
         var bad = "hint_test: FAIL\n";
         syscall(1, 2, bad, strlen(bad));
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }

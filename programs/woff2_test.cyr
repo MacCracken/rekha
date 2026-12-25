@@ -927,8 +927,8 @@ fn t_xform(): i64 {
         check(rekha_woff2_decode(g_w, g_wlen, td, blk, g_out, WCAP), size);
         check(pad_is_zero(g_out), 1);
         check(checksums_ok(g_out, size), 1);
-        # ⚠ glyf and loca are NOT byte-identical to the face and cannot be: rekha re-encodes every
-        # point with one flag byte and no REPEAT. Everything the transform did not touch IS.
+        # ⚠ glyf and loca are NOT byte-identical to the face and cannot be: the transform does not say how a
+        # delta or a run of flags was written. Everything the transform did not touch IS.
         check(rekha_rd_u32(g_out, 0), 0x00010000);
         var f = rekha_font_open(g_out, size);
         check(f != 0, 1);
@@ -951,6 +951,7 @@ fn t_xform(): i64 {
         check(face_table(g_out, REKHA_TAG_LOCA2, 1), (ng + 1) * 4);
         check(rekha_rd_u32(g_out, lo), 0);
         check(rekha_rd_u32(g_out, lo + ng * 4), gl);
+        check(gl <= face_table(g_face2, REKHA_TAG_GLYF2, 1), 1);   # never longer than what it was made from (1.2.6)
         mode = mode + 1;
     }
     return 0;
@@ -1471,11 +1472,22 @@ fn maxreq_hook(n): i64 {
     return alloc(n);
 }
 
+# sd_alloc hook that counts the requests
+var g_nreq = 0;
+fn count_hook(n): i64 {
+    g_nreq = g_nreq + 1;
+    return alloc(n);
+}
+
 fn t_cap(): i64 {
     g_group = "R3 size cap";
     var n = rekha_rd_u16(g_face, 4);
     g_wlen = w2_build_null(g_face, g_face_len, g_w, g_desc, 1);
+    g_nreq = 0;
+    sd_alloc_set(&count_hook);
     check(rekha_font_open_woff2(g_w, g_wlen) != 0, 1);          # control: the container is valid
+    sd_alloc_set(0);
+    check(g_nreq, 16);                                           # the tables laid out once (1.2.6: it was twice)
     var blk = 0;
     var i = 0;
     while (i < n) {
@@ -1664,6 +1676,7 @@ fn main(): i64 {
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

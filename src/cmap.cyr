@@ -159,8 +159,9 @@ fn rekha_cmap_fit(buf, sub, cend, first_out, budget): i64 {
         # ⚠ Deliberately NOT FreeType's whole-subtable refusals for format 4 (a segment whose start
         # passes its end, an idRangeOffset range past glyphIdArray / the cmap): rekha refuses per
         # CHARACTER — each lookup bounds its own glyphIdArray read by the cmap extent and a char in a
-        # gap answers .notdef — so no such table can map a WRONG id, only fewer (0.3.11, R-05;
-        # programs/cmap_ext_test.cyr group B). Re-decided at the 1.1.2 audit and kept.
+        # gap answers .notdef — so such a table maps fewer characters, not wrong ones (0.3.11, R-05;
+        # programs/cmap_ext_test.cyr group B). Re-decided at the 1.1.2 audit and kept. ⚠ Two offsets could
+        # map a wrong one until 1.2.6: rekha_cmap_f4_slow.
         if (rekha_cmap_spend(budget, segc2 / 2) == 0) { return 0; }
         return segc2;
     }
@@ -318,8 +319,7 @@ fn rekha_cmap_uvs_floor(buf, at, n, stride, key): i64 {
 }
 
 # One walk of the `ntab` encoding records: the best-ranked candidate among formats 2 / 8 / 10 when `rare`,
-# among the others when not, into the cache rekha_cmap_resolve describes. The walk for the others takes
-# the format 14 table too.
+# among the others when not, into the cache rekha_cmap_resolve describes.
 fn rekha_cmap_pick(f, cmap, cend, ntab, rare, budget): i64 {
     var buf = load64(f);
     var c: i64[1];
@@ -335,11 +335,6 @@ fn rekha_cmap_pick(f, cmap, cend, ntab, rare, budget): i64 {
             var enc = rekha_rd_u16(buf, rec + 2);
             var fmt = 0 - 1;                  # no room for a format field: nothing below takes it
             if (sub + 2 <= cend) { fmt = rekha_rd_u16(buf, sub); }
-            if (rare == 0 && plat == 0 && enc == 5 && fmt == 14 && load64(f + 832) == 0) {
-                var un = rekha_cmap_uvs_fit(buf, sub, cend, budget);
-                store64(f + 840, un);
-                if (un >= 0) { store64(f + 832, sub); }
-            }
             # ⚠ The rank first: a record that is no Unicode map, or ranks below the one already held,
             # is not worth a walk.
             var rank = 0 - 1;
@@ -357,13 +352,41 @@ fn rekha_cmap_pick(f, cmap, cend, ntab, rare, budget): i64 {
                     var kind = fmt;
                     if (rank == 0) { kind = kind + 0x10000; }
                     if (fmt == 4) {
-                        if (rekha_cmap_f4_unsorted(buf, sub, n) != 0) { kind = kind + 0x20000; }
+                        if (rekha_cmap_f4_slow(buf, sub, n, cend) != 0) { kind = kind + 0x20000; }
                     }
                     store64(f + 168, kind);
                 }
             }
             i = i + 1;
         }
+    }
+    return 0;
+}
+
+# The variation sequences: the first (0,5) record whose format 14 table is valid, into +832 / +840 (-1 when
+# there is one and none is). ⛔ AFTER THE MAPS (1.2.6), on what is left of the allowance they share: read in record
+# order through 1.2.5, and platform 0 sorts first, a format 14 table that spent it left the font with no
+# character map at all — 256 selectors over one list of 5,000 ranges did, in a sound font of 27 KB.
+fn rekha_cmap_uvs_pick(f, cmap, cend, ntab, budget): i64 {
+    var buf = load64(f);
+    var i = 0;
+    while (i < ntab) {
+        var rec = cmap + 4 + i * 8;
+        if (rec + 8 > cend) { return 0; }
+        if (rekha_rd_u32(buf, rec) == 5) {              # platform 0, encoding 5
+            var sub = cmap + rekha_rd_u32(buf, rec + 4);
+            var fmt = 0;
+            if (sub + 2 <= cend) { fmt = rekha_rd_u16(buf, sub); }
+            if (fmt == 14) {
+                var n = rekha_cmap_uvs_fit(buf, sub, cend, budget);
+                store64(f + 840, n);
+                if (n >= 0) {
+                    store64(f + 832, sub);
+                    return 0;
+                }
+            }
+        }
+        i = i + 1;
     }
     return 0;
 }
@@ -390,6 +413,7 @@ fn rekha_cmap_resolve(f): i64 {
     store64(&budget, REKHA_CMAP_WALK + load64(f + 136));
     rekha_cmap_pick(f, cmap, cend, ntab, 0, &budget);
     if (load64(f + 144) == 0) { rekha_cmap_pick(f, cmap, cend, ntab, 1, &budget); }
+    rekha_cmap_uvs_pick(f, cmap, cend, ntab, &budget);
     return 0;
 }
 
@@ -451,7 +475,7 @@ fn rekha_cmap_f4(font, sub, segc2, cp): i64 {
 }
 
 # Segment `seg` of a format 4 table, asked for `cp`: .notdef (0) when cp is before its start. The
-# unsorted fallback's copy of the mapping above.
+# slow path's copy of the mapping above, with the two offsets rekha_cmap_f4_slow looks for refused.
 fn rekha_cmap_f4_seg(font, sub, segc2, seg, cp): i64 {
     var buf = load64(font);
     var end_arr = sub + 14;
@@ -465,8 +489,8 @@ fn rekha_cmap_f4_seg(font, sub, segc2, seg, cp): i64 {
     if (ro == 0) {
         return (cp + delta) & 65535;
     }
-    # idRangeOffset is self-relative from its own slot in idRangeOffset[]
     var gidx = range_arr + seg * 2 + ro + (cp - startc) * 2;
+    if (gidx < range_arr + segc2 || ro == 65535) { return 0; }
     if (gidx + 2 > load64(font + 128) + load64(font + 136)) { return 0; }
     var gid = rekha_rd_u16(buf, gidx);
     if (gid == 0) { return 0; }
@@ -487,28 +511,42 @@ fn rekha_cmap_f4_linear(font, sub, segc2, cp): i64 {
     var i = 0;
     while (i < segc) {
         var startc = rekha_rd_u16(buf, start_arr + i * 2);
-        if (cp < startc) { return 0; }
-        if (cp <= rekha_rd_u16(buf, sub + 14 + i * 2)) { return rekha_cmap_f4_seg(font, sub, segc2, i, cp); }
+        var endc = rekha_rd_u16(buf, sub + 14 + i * 2);
+        if (startc <= endc) {                   # one that ends before it starts holds nothing, and stops nothing
+            if (cp < startc) { return 0; }
+            if (cp <= endc) { return rekha_cmap_f4_seg(font, sub, segc2, i, cp); }
+        }
         i = i + 1;
     }
     return 0;
 }
 
-# 1 when a format 4 table's segments overlap with a start or an end out of order: FreeType's
-# UNSORTED rule, which sends its lookups through rekha_cmap_f4_linear.
-fn rekha_cmap_f4_unsorted(buf, sub, segc2): i64 {
-    var segc = segc2 / 2;
+# 1 when a format 4 table's lookups go through rekha_cmap_f4_linear, so that the common path does not pay:
+#   - its segments overlap with a start or an end out of order, FreeType's UNSORTED rule;
+#   - ⛔ (1.2.6) an idRangeOffset leads back into idRangeOffset[], whose offsets then pass for glyph ids: U+0050
+#     answered glyph 4, with REKHA_OK. FreeType refuses the table; here the character is .notdef;
+#   - ⛔ (1.2.6) or one is 0xFFFF, which some fonts write for "no glyph" (FreeType's words, and its rule), in a cmap
+#     big enough for it to land on something. HarfBuzz follows it. No host face has either.
+fn rekha_cmap_f4_slow(buf, sub, segc2, cend): i64 {
     var start_arr = sub + 16 + segc2;
-    var i = 1;
-    while (i < segc) {
-        var ls = rekha_rd_u16(buf, start_arr + (i - 1) * 2);
-        var le = rekha_rd_u16(buf, sub + 14 + (i - 1) * 2);
-        var st = rekha_rd_u16(buf, start_arr + i * 2);
-        var en = rekha_rd_u16(buf, sub + 14 + i * 2);
+    var range_arr = sub + 16 + segc2 * 3;
+    var ls = 0;
+    var le = 0 - 1;
+    var at = 0;
+    while (at < segc2) {
+        var st = rekha_rd_u16(buf, start_arr + at);
+        var en = rekha_rd_u16(buf, sub + 14 + at);
         if (st <= le) {
             if (ls > st || le > en) { return 1; }
         }
-        i = i + 1;
+        var ro = rekha_rd_u16(buf, range_arr + at);
+        if (ro != 0) {
+            if (at + ro < segc2) { return 1; }
+            if (ro == 65535 && range_arr + at + ro + 2 <= cend) { return 1; }
+        }
+        ls = st;
+        le = en;
+        at = at + 2;
     }
     return 0;
 }
@@ -733,9 +771,7 @@ public fn rekha_char_advance(font, cp): i64 {
 # only when the cmap step DID set a code (the slots read directly, not through the accessors): the
 # unconditional version cost the per-character advance 12 ns of 63 in 1.1.2's measurement.
 fn rekha_char_keep(font, e, d, v): i64 {
-    if (e != REKHA_OK) {
-        if (rekha_font_error(font) == REKHA_OK) { rekha_fail(font, e, d); }
-    }
+    if (rekha_font_error(font) == REKHA_OK) { rekha_fail(font, e, d); }
     return v;
 }
 

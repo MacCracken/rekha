@@ -5,12 +5,14 @@
 # is one that allows use and redistribution, read from the project's licence file and the font's own
 # name table. URLs name a commit or a published package version, never a branch.
 #
-# 28 files, 11292904 bytes. What each group is for:
+# 32 files, 12539976 bytes. What each group is for:
 #   .otf    CFF outlines: name-keyed, and one CID-keyed face whose cmap has a format 14 table (Noto Sans JP)
 #   .ttf    glyf outlines and real hinting programs from separate foundries and tools; kern format 0 in
 #           DejaVu Sans, PT Serif and Ubuntu, and format 2 in Jellee Roman, which HarfBuzz tests with
 #           (e39391c7….ttf, 1.2.5); side bearings off xMin in DejaVu; scaled components in Amiri
 #   .woff2  other people's encoders, over glyf (transformed) and CFF
+#   the last four are variable (1.2.6): gvar with four axes, one and two, with composites and with avar, and
+#           CFF2. outline_diff.py draws each at six places off its default
 # scripts/ci-fetch-corpus.sh downloads and verifies them. After a change here, the totals in
 # scripts/differentials.expected move with it.
 08df266400933d3178d081a45f94a08814c3e55b4b7dd2e0ff69cb1329f13ab6 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/OTF/SourceSans3-Regular.otf
@@ -41,3 +43,7 @@ c2342cd8b869e01752a9321dc17213fc40d4d04c79688c1d43f2cf316abd7866 OFL-1.1        
 63de0da0cc05298e2e9c6e5cef506d8454ca665f6e668a99d94f51174b9256ed OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/WOFF2/OTF/SourceSans3-Regular.otf.woff2
 53492fb3a0def77354f166a55d09b63a10855e91c206c7620a81cf56e97f8ec3 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/WOFF2/TTF/SourceSans3-Regular.ttf.woff2
 6d4fd4c0f08798a478fe34aafea9bf5cfa1cbc6ae4b834193febaee74254d10c OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-serif/80d3f8894c09c937bebfa9011247d2e1c79fd6f4/WOFF2/TTF/SourceSerif4-Bold.ttf.woff2
+177ff6c0f14e5550a3c624247cd1189611d4eb65d000b14944c63d967958abbb OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/fraunces/Fraunces%5BSOFT,WONK,opsz,wght%5D.ttf
+bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207 OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/nunito/Nunito%5Bwght%5D.ttf
+3d5a3bb3257a491124347bac83ca7f0c8c77a9961270f353b498f3153e751c68 OFL-1.1        https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/sixtyfour/Sixtyfour%5BBLED,SCAN%5D.ttf
+3d0dfd6a3a644ab3d462a737923ffac41fb0ae007ce9ba83c24e6bfa76aa56c7 OFL-1.1        https://raw.githubusercontent.com/adobe-fonts/source-sans/6ff242b93a9b863cbe55a27630e0d2d26bcc11de/VF/SourceSans3VF-Upright.otf

@@ -168,6 +168,8 @@ var o_avar = 0;         # 1 = emit an avar mapping the positive half through 0.3
 var o_avar2 = 0;        # 1 = stamp that avar majorVersion 2 instead of 1
 var o_avarshort = 0;    # 1 = declare the avar 8 bytes long (its map still follows) — 1.1.2 audit
 var o_avarcnt = 1;      # avar.axisCount (fvar has one axis)
+var o_inst = 0;         # 1 = fvar has a named instance, at wght 900
+var o_avardup = 0;      # 1 = double the map's leading (-1, -1) and drop 0.3; 2 = 0.3 again, to 0.5, for the 0
 var o_avarbig = 0;      # 1 = the map's 0.3 goes to 1.5, past the coordinate's documented range
 var o_badaxis = 0;      # 1 = fvar min 500 above its default 400
 var o_ivd0bad = 0;      # 1 = itemVariationDataCount 0: subtable 0 does not resolve (1.1.2 audit)
@@ -176,6 +178,7 @@ var o_badregion = 0;    # 1 = subtable 0 names region 7 of 2
 var o_axes2 = 0;        # 1 = the region list declares 2 axes (fvar has 1)
 var o_nopriv = 0;       # 1 = the Font DICT has no Private operator
 var o_privvsreal = 0;   # 1 = write o_privvs's vsindex as the REAL 1.0 (1.1.2 audit)
+var o_regs = 0;         # > o_wide = that many regions in the list, the subtable over the LAST o_wide
 var o_wide = 0;         # > 0 = ONE IVD over that many identical regions, instead of the pair
 var o_twofd = 0;        # 1 = the FDArray holds the Font DICT twice (and, with o_fdsel 0, no FDSelect)
 var o_gsubr = 0;        # 1 = one global subroutine: 5 0 rlineto (callgsubr -107)
@@ -196,6 +199,8 @@ fn opts_reset(): i64 {
     o_avarshort = 0;
     o_avarcnt = 1;
     o_avarbig = 0;
+    o_avardup = 0;
+    o_inst = 0;
     o_badaxis = 0;
     o_ivd0bad = 0;
     o_ivd0null = 0;
@@ -204,6 +209,7 @@ fn opts_reset(): i64 {
     o_nopriv = 0;
     o_privvsreal = 0;
     o_wide = 0;
+    o_regs = 0;
     o_twofd = 0;
     o_gsubr = 0;
     return 0;
@@ -234,7 +240,7 @@ fn build(): i64 {
     var hmtx_at = hhea_at + 40;
     var fvar_at = hmtx_at + ((ng * 4 + 3) & (0 - 4));
     var fvlen = 0;
-    if (o_fvar != 0) { fvlen = 36; }
+    if (o_fvar != 0) { fvlen = 36 + o_inst * 8; }
     var avar_at = fvar_at + fvlen;
     var avlen = 0;
     if (o_avar != 0) { avlen = 26; }
@@ -262,6 +268,12 @@ fn build(): i64 {
         put_u32(FB, fvar_at + 24, 400 * 65536);
         put_u32(FB, fvar_at + 28, 900 * 65536);
         put_u16(FB, fvar_at + 34, 256);
+        if (o_inst != 0) {                              # one instance: name 257, wght 900
+            put_u16(FB, fvar_at + 12, 1);
+            put_u16(FB, fvar_at + 14, 8);
+            put_u16(FB, fvar_at + 36, 257);
+            put_u32(FB, fvar_at + 40, 900 * 65536);
+        }
     }
     if (o_avar != 0) {
         var avdecl = avlen;
@@ -277,6 +289,12 @@ fn build(): i64 {
         put_u16(FB, avar_at + 18, 4915);  put_u16(FB, avar_at + 20, 13107);   # 0.3 -> 0.8
         if (o_avarbig != 0) { put_u16(FB, avar_at + 20, 24576); }            # ...or 1.5
         put_u16(FB, avar_at + 22, 16384); put_u16(FB, avar_at + 24, 16384);   #  1 ->  1
+        if (o_avardup == 1) {
+            put_u16(FB, avar_at + 14, 49152); put_u16(FB, avar_at + 16, 49152);
+            put_u16(FB, avar_at + 18, 0); put_u16(FB, avar_at + 20, 0);
+            put_u16(FB, avar_at + 24, 8192);                                   # ...and 1 -> 0.5
+        }
+        if (o_avardup == 2) { put_u16(FB, avar_at + 14, 4915); put_u16(FB, avar_at + 16, 8192); }
     }
     put_u16(FB, head_at + 18, 1000);
     put_u16(FB, maxp_at + 4, ng + o_maxp);
@@ -378,6 +396,8 @@ fn build(): i64 {
         # scalar is exactly 1 — a blend's result is its default plus the SUM of its
         # deltas, which is the arithmetic a wide `blend` has to get right.
         var nr = o_wide;
+        var regs = nr;
+        if (o_regs > nr) { regs = o_regs; }
         var wivs = p + 2;
         var wivd = 12;
         var wrl = wivd + 6 + nr * 2;
@@ -390,21 +410,21 @@ fn build(): i64 {
         put_u16(FB, wivs + wivd + 4, nr);               # regionIndexCount = nr
         var wi = 0;
         while (wi < nr) {
-            put_u16(FB, wivs + wivd + 6 + wi * 2, wi);
+            put_u16(FB, wivs + wivd + 6 + wi * 2, regs - nr + wi);
             wi = wi + 1;
         }
         put_u16(FB, wivs + wrl, 1);                     # axisCount
-        put_u16(FB, wivs + wrl + 2, nr);                # regionCount
+        put_u16(FB, wivs + wrl + 2, regs);              # regionCount
         wi = 0;
-        while (wi < nr) {
+        while (wi < regs) {
             var rw = wivs + wrl + 4 + wi * 6;
             put_u16(FB, rw, 0);
             put_u16(FB, rw + 2, 16384);
             put_u16(FB, rw + 4, 16384);
             wi = wi + 1;
         }
-        var wlen = wrl + 4 + nr * 6;
-        put_u16(FB, p, wlen);
+        var wlen = wrl + 4 + regs * 6;
+        if (wlen > 65535) { put_u16(FB, p, 65535); } else { put_u16(FB, p, wlen); }
         p = p + 2 + wlen;
     }
     if (o_vstore != 0 && o_wide == 0) {
@@ -642,9 +662,17 @@ fn t_refuse(): i64 {
     cs_reset(); cs_n(1); cs_n(9); cs_op(16); cs_n(0); cs_n(0); cs_op(21); tab_add();
     cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5); tab_add();
     cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5); cs_op(11); tab_add();
+    cs_reset(); cs_op(0); cs_n(3); cs_op(9); cs_n(1); cs_n(2); cs_op(12); cs_op(10); cs_n(4); cs_op(12); cs_op(0);
+    cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5); cs_n(7); cs_op(12); cs_op(23);
+    cs_op(13); cs_op(17); cs_op(2);
+    cs_n(0); cs_n(6); cs_op(5); cs_op(5); cs_op(8); tab_add();
+    cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5);
+    cs_op(14); cs_n(0); cs_n(6); cs_op(5); tab_add();
     opts_reset();
     check(open_it() > 0, 1);
-    empty(0);                                            # endchar, which CFF2 does not have
+    check(load(0), 2);                                   # endchar, which CFF2 does not have, is ignored
+    pt(1, 5, 0, 1);
+    check(rekha_font_error(g_f), REKHA_OK);
     empty(1);                                            # vsindex past the store's subtables
     empty(2);                                            # a second vsindex
     empty(3);                                            # vsindex after a blend
@@ -652,21 +680,37 @@ fn t_refuse(): i64 {
     empty(5);                                            # blend asking for more than the stack holds
     check(load(6), 2);                                   # and the control, in the same font
     pt(0, 0, 0, 1);
-    # the control's bytes and a top-level `return`: refused, as FreeType refuses it ("cannot
-    # return from top charstring"), and named — the source comment said it was accepted
-    empty(7);
-    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    # ⛔ the control's bytes and a top-level `return`: ignored too (1.2.6), as FreeType, HarfBuzz and
+    # fontTools do — FreeType makes a CFF2's return and endchar reserved operators before it looks at them.
+    # Through 1.2.5 this test held rekha to a refusal FreeType has only for CFF
+    check(load(7), 2);
+    check(rekha_font_error(g_f), REKHA_OK);
+    # what the format took out of Type 2, or never had, ahead of the drawing: each clears the stack
+    check(load(8), 3);
+    pt(1, 5, 0, 1);
+    pt(2, 5, 6, 1);
+    # and endchar mid-glyph: what follows it is drawn
+    check(load(9), 3);
+    pt(2, 5, 6, 1);
 
     # a vsindex with NO variation store names something that is not there
     tab_reset();
     cs_reset(); cs_n(0); cs_op(15); cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5); tab_add();
-    # ⚠ but a BLEND without a store is a no-op that keeps its defaults — there is nothing to drop
+    # ⛔ and so does a BLEND (1.2.6): nothing says how many deltas it drops. Through 1.2.5 it dropped none, so
+    # the second of these, which has deltas for two regions, drew them: refused, as FreeType refuses both
     cs_reset(); cs_n(3); cs_n(4); cs_n(2); cs_op(16); cs_op(21); cs_n(5); cs_n(0); cs_op(5); tab_add();
+    cs_reset(); cs_n(3); cs_n(4); cs_n(10); cs_n(20); cs_n(30); cs_n(40); cs_n(2);
+    cs_op(16); cs_op(21); cs_n(5); cs_n(0);
+    cs_op(5); tab_add();
+    cs_reset(); cs_n(3); cs_n(4); cs_op(21); cs_n(5); cs_n(0); cs_op(5); tab_add();
     opts_reset();
     o_vstore = 0;
     check(open_it() > 0, 1);
     empty(0);
-    check(load(1), 2);
+    empty(1);
+    check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+    empty(2);
+    check(load(3), 2);
     pt(0, 3, 4, 1);
     return 0;
 }
@@ -960,6 +1004,148 @@ fn t_blend_refuse(): i64 {
     check(load(0), 2);
     pt(0, 100, 200, 1);
     pt(1, 400, 200, 1);
+    return 0;
+}
+
+# ── G3) the 1.2.6 audit's ─────────────────────────────────────────────
+var g_took = 0;                                         # sd_alloc hook: the largest block asked for
+fn taker(n): i64 {
+    if (n > g_took) { g_took = n; }
+    return alloc(n);
+}
+
+fn t_audit126(): i64 {
+    g_group = "G3 1.2.6 audit";
+    # ⛔ a pair the map repeats is a jump, not the map's end: PingFangUI doubles its leading (-1, -1).
+    # [-1 -1 0 1] -> [-1 -1 0 0.5] sends +0.3 to +0.15; unmapped, as through 1.2.5, it stays 19661
+    opts_reset();
+    o_fvar = 1;
+    o_avar = 1;
+    o_avardup = 1;
+    tab_reset();
+    cs_reset(); cs_n(0); cs_n(0); cs_op(21); cs_n(5); cs_n(0); cs_op(5); tab_add();
+    check(open_it() > 0, 1);
+    check(rekha_var_set_axis(g_f, 0, 550 * 65536), 1);
+    check(rekha_var_coord(g_f, 0), 9831);
+    check(rekha_var_set_axis(g_f, 0, 100 * 65536), 1);
+    check(rekha_var_coord(g_f, 0), 0 - 65536);
+    check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+    check(rekha_var_coord(g_f, 0), 32768);
+    # [-1 0.3 0.3 1] -> [-1 0.5 0.8 1]: below the jump toward 0.5, above it from 0.8
+    opts_reset();
+    o_fvar = 1;
+    o_avar = 1;
+    o_avardup = 2;
+    check(open_it() > 0, 1);
+    check(rekha_var_avar(g_f, 0, 19660), 52428);        # 0.3 as the F2Dot14 pair has it: the later one
+    check(rekha_var_avar(g_f, 0, 19659), 32767);
+    check(rekha_var_avar(g_f, 0, 65536), 65536);
+    check(rekha_var_avar(g_f, 0, 0 - 65536), 0 - 65536);
+
+    # ⛔ A FONT DICT PAST THE DICT LIMIT is not read, so the vsindex it leads to is not known: no glyph. It drew
+    # subtable 0's instance. (Nothing of it is touched here: it would be past the buffer.)
+    check(rekha_cff2_priv_ivd(FB, 0, 0, 0, REKHA_CFF_MAXDICT + 1, 1), 0 - 1);
+    check(rekha_cff2_priv_ivd(FB, 0, 0, 0, REKHA_CFF_MAXDICT + 1, 0), 0);
+
+    # ⭐ THE REGION SCALARS ARE WORKED OUT BY THE FIRST GLYPH THAT ASKS, not by every axis set (1.2.6): -1 until
+    # then, two regions after it, none at the default instance
+    opts_reset();
+    o_fvar = 1;
+    check(open_it() > 0, 1);
+    check(load(0), 2);
+    check(load64(g_f + 328), 0);
+    check(rekha_var_set_axis(g_f, 0, 650 * 65536), 1);
+    check(load64(g_f + 328), 0 - 1);
+    check(load(0), 2);
+    check(load64(g_f + 328), 2);
+    check(rekha_var_set_axis(g_f, 0, 250 * 65536), 1);
+    check(load64(g_f + 328), 0 - 1);
+    check(rekha_var_reset(g_f), 1);
+    check(load64(g_f + 328), 0);
+
+    # ⛔ A STORE PAST 64 KB, whose u16 length says 65535, and more regions than the array's first 4,096. The
+    # subtable names the last two of `o_regs`, each full on at the axis maximum: 100 + 1 + 2, 200 + 3 + 4.
+    # Through 1.2.5 the first two drew, 4,097 regions drew the default, and past 64 KB nothing drew
+    var k = 0;
+    while (k < 6) {
+        tab_reset();
+        cs_reset(); cs_n(100); cs_n(200); cs_n(1); cs_n(2); cs_n(3); cs_n(4); cs_n(2); cs_op(16);
+        cs_op(21); cs_n(300); cs_n(0); cs_op(5); tab_add();
+        opts_reset();
+        o_fvar = 1;
+        o_wide = 2;
+        o_regs = 3;
+        if (k == 1) { o_regs = 4096; }
+        if (k == 2) { o_regs = 4097; }
+        if (k == 3) { o_regs = 10919; }                 # 65,534 bytes
+        if (k == 4) { o_regs = 10920; }                 # 65,540
+        if (k == 5) { o_regs = 32767; }
+        check(open_it() > 0, 1);
+        check(load(0), 2);
+        pt(0, 100, 200, 1);
+        g_took = 0;
+        sd_alloc_set(&taker);
+        check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
+        sd_alloc_set(0);
+        # 56 bytes, for the three other stores' (absent) scalars and the counts, and the CFF2 store's 4,096 or more
+        if (k < 2) { check(g_took, 56 + 32768); } else { check(g_took, 56 + o_regs * 8); }
+        check(load(0), 2);
+        pt(0, 103, 207, 1);
+        k = k + 1;
+    }
+
+    # ⛔ AN INSTANCE IS SET WHOLE OR NOT AT ALL (it rebuilds the region scalars once since 1.2.6, not once an axis)
+    tab_reset();
+    cs_reset(); cs_n(100); cs_n(200); cs_n(10); cs_n(20); cs_n(30); cs_n(40); cs_n(2); cs_op(16);
+    cs_op(21); cs_n(300); cs_n(0); cs_op(5); tab_add();
+    opts_reset();
+    o_fvar = 1;
+    o_inst = 1;
+    check(open_it() > 0, 1);
+    check(rekha_var_instance_count(g_f), 1);
+    g_refuse_from = 4096;                               # the scalar array, then the coordinates too
+    while (g_refuse_from >= 512) {
+        sd_alloc_set(&big_refuser);
+        check(rekha_var_set_instance(g_f, 0), 0);
+        sd_alloc_set(0);
+        check(rekha_var_coord(g_f, 0), 0);
+        check(load(0), 2);
+        pt(0, 100, 200, 1);
+        check(open_it() > 0, 1);
+        g_refuse_from = g_refuse_from - 3584;
+    }
+    check(rekha_var_set_instance(g_f, 0), 1);
+    check(rekha_var_coord(g_f, 0), 65536);
+    check(rekha_var_set_axis(g_f, 0, 650 * 65536), 1);  # +0.5, region 0's peak: 100 + 10, 200 + 30
+    check(load(0), 2);
+    pt(0, 110, 230, 1);
+    check(rekha_var_set_instance(g_f, 0), 1);
+    check(load(0), 2);
+    pt(0, 100, 200, 1);
+
+    # ⛔ A BLEND OVER NO REGIONS TAKES NO DELTAS, so the values it leaves can be blended again for ever: 60,000 of
+    # them on 512 values cost 0.3 s a glyph. Each value is charged to the 65,536 now, 127 blends' worth
+    tab_reset();
+    var pass = 0;
+    while (pass < 2) {
+        cs_reset(); cs_n(1); cs_op(15);
+        cs_n(100); cs_n(200);
+        k = 0;
+        while (k < 510) { cs_n(0); k = k + 1; }
+        k = 0;
+        while (k < 126 + pass) { cs_n(512); cs_op(16); k = k + 1; }
+        cs_op(21); cs_n(5); cs_n(0); cs_op(5);
+        tab_add();
+        pass = pass + 1;
+    }
+    opts_reset();
+    check(open_it() > 0, 1);
+    var ivs = load64(g_f + 264) + 2;                    # the second subtable: no regions at all
+    put_u16(FB, ivs + rekha_rd_u32(FB, ivs + 12) + 4, 0);
+    check(load(0), 2);
+    empty(1);
+    check(rekha_font_error(g_f), REKHA_ERR_OOM);
+    check(streq(rekha_font_error_detail(g_f), "operator budget"), 1);
     return 0;
 }
 
@@ -1380,6 +1566,7 @@ fn main(): i64 {
     t_guard();
     t_instance();
     t_avar();
+    t_audit126();
     t_audit();
     t_blend_refuse();
     t_widestack();
@@ -1391,6 +1578,7 @@ fn main(): i64 {
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

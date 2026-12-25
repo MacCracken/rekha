@@ -47,7 +47,7 @@
 
 var REKHA_TAG_GPOS = 0x47504F53;   # 'GPOS'
 var REKHA_TAG_KERN_FEAT = 0x6B65726E;   # 'kern', as a feature tag
-# Deduplicated lookups behind every `kern` feature in one font. Real fonts use one or two.
+# Deduplicated lookups behind every `kern` feature in one font. Real fonts use one or two, and 12 at most.
 var REKHA_GPOS_MAXLOOKUP = 64;
 # (feature record, lookup index) pairs one resolve may walk; past it the GPOS kern is refused.
 var REKHA_GPOS_MAXPAIRS = 4096;
@@ -141,7 +141,9 @@ fn rekha_gpos_coverage(font, cov, g, end): i64 {
 
 # The class of `g` in the ClassDef at `cd`. ⛔ 0 is a REAL class — "everything not listed" — and
 # PairPos format 2 has a row and a column for it, so an unlisted glyph is class 0 and not a miss.
+# ⛔ `cd` 0 is a NULL ClassDef, which lists none (1.2.6): through 1.2.5 the PairPos's own header was read as one.
 fn rekha_gpos_class(font, cd, g, end): i64 {
+    if (cd == 0) { return 0; }
     var buf = load64(font);
     if (cd + 4 > end) { return 0; }
     var fmt = rekha_rd_u16(buf, cd);
@@ -197,8 +199,10 @@ fn rekha_gpos_pairpos(font, sub, l, r, end, out): i64 {
         var nps = rekha_rd_u16(buf, sub + 8);
         if (ci >= nps) { return 0; }
         if (sub + 10 + nps * 2 > end) { return 0; }
-        var ps = sub + rekha_rd_u16(buf, sub + 10 + ci * 2);
-        if (ps < sub) { return 0; }
+        # ⛔ A NULL PairSet has no pairs (1.2.6): the subtable's own header, read as one, gave valueFormat1 as a kern
+        var pso = rekha_rd_u16(buf, sub + 10 + ci * 2);
+        if (pso == 0) { return 0; }
+        var ps = sub + pso;
         if (ps + 2 > end) { return 0; }
         var n = rekha_rd_u16(buf, ps);
         var rec = 2 + v1 + v2;
@@ -226,16 +230,20 @@ fn rekha_gpos_pairpos(font, sub, l, r, end, out): i64 {
 
     if (fmt != 2) { return 0; }
     if (sub + 16 > end) { return 0; }
-    var cd1 = sub + rekha_rd_u16(buf, sub + 8);
-    var cd2 = sub + rekha_rd_u16(buf, sub + 10);
-    if (cd1 < sub || cd2 < sub) { return 0; }
+    var cd1 = rekha_rd_u16(buf, sub + 8);
+    var cd2 = rekha_rd_u16(buf, sub + 10);
+    if (cd1 != 0) { cd1 = sub + cd1; }
+    if (cd2 != 0) { cd2 = sub + cd2; }
     var n1 = rekha_rd_u16(buf, sub + 12);
     var n2 = rekha_rd_u16(buf, sub + 14);
     var c1 = rekha_gpos_class(font, cd1, l, end);
     var c2 = rekha_gpos_class(font, cd2, r, end);
     if (c1 >= n1 || c2 >= n2) { return 0; }
     var rsz = v1 + v2;
-    if (rsz == 0) { return 0; }
+    # ⛔ Empty value records ANSWER the pair, with nothing (1.2.6), as in format 1: the lookup ends here. Through
+    # 1.2.5 the next subtable's kern was applied to a pair this one exempts — FreeSans Oblique's 'A,' once
+    # HarfBuzz's subsetter, dropping hints, had emptied the exception's records.
+    if (rsz == 0) { return 1; }
     if (n1 * n2 > 0) {
         if (rsz > (end - sub - 16) / (n1 * n2)) { return 0; }
     }
@@ -285,8 +293,11 @@ fn rekha_gpos_lookups(font): i64 {
     while (i < nf) {
         var fr = fl + 2 + i * 6;
         if (rekha_rd_u32(buf, fr) == REKHA_TAG_KERN_FEAT) {
+            # ⛔ An offset of 0 names nothing: not a feature, a lookup or a subtable (1.2.6). Read as a place it is the
+            # table that holds it, and a LookupList of two lookups, one of them NULL, is a PairPos lookup to look at,
+            # which kerned a pair a second time.
             var fe = fl + rekha_rd_u16(buf, fr + 4);
-            if (fe >= fl && fe + 4 <= end) {
+            if (fe > fl && fe + 4 <= end) {
                 var nli = rekha_rd_u16(buf, fe + 2);
                 if (fe + 4 + nli * 2 <= end) {
                     walked = walked + nli;
@@ -305,7 +316,7 @@ fn rekha_gpos_lookups(font): i64 {
                                 k = k + 1;
                             }
                             if (seen == 0) {
-                                if (lo >= ll && lo + 6 <= end) {
+                                if (lo > ll && lo + 6 <= end) {
                                     if (cnt >= REKHA_GPOS_MAXLOOKUP) { return 0; }   # refused
                                     subs = subs + rekha_rd_u16(buf, lo + 4);
                                     if (subs > REKHA_GPOS_MAXSUB) { return 0; }        # refused
@@ -367,30 +378,22 @@ public fn rekha_gpos_kern_pair(font, l, r): i64 {
             var done = 0;
             # the first subtable that has the pair answers for the lookup, and the walk ends there
             while (s < ns && done == 0) {
-                if (done == 0) {
-                    var sub = lk + rekha_rd_u16(buf, lk + 6 + s * 2);
-                    var ty2 = ty;
-                    if (ty == 9) {
-                        # the extension wrapper: a real type and a 32-bit offset from HERE
-                        if (sub + 8 <= end) {
-                            if (rekha_rd_u16(buf, sub) == 1) {
-                                ty2 = rekha_rd_u16(buf, sub + 2);
-                                var d = rekha_rd_u32(buf, sub + 4);
-                                sub = sub + d;
-                            } else {
-                                ty2 = 0;
-                            }
-                        } else {
-                            ty2 = 0;
+                var sub = lk + rekha_rd_u16(buf, lk + 6 + s * 2);
+                var ty2 = ty;
+                if (ty == 9) {
+                    # the extension wrapper: a real type and a 32-bit offset from HERE
+                    ty2 = 0;
+                    if (sub + 8 <= end) {
+                        if (rekha_rd_u16(buf, sub) == 1) {
+                            ty2 = rekha_rd_u16(buf, sub + 2);
+                            sub = sub + rekha_rd_u32(buf, sub + 4);
                         }
                     }
-                    if (ty2 == 2 && sub >= t && sub < end) {
-                        var v: i64[1];
-                        if (rekha_gpos_pairpos(font, sub, l, r, end, &v) != 0) {
-                            total = total + load64(&v);
-                            done = 1;
-                        }
-                    }
+                }
+                if (ty2 == 2 && sub > lk && sub < end) {
+                    var v: i64[1];
+                    done = rekha_gpos_pairpos(font, sub, l, r, end, &v);
+                    total = total + load64(&v);
                 }
                 s = s + 1;
             }

@@ -4,7 +4,7 @@
 
 Report security issues to **security@agnosticos.org**. Do not open a public issue for one.
 Say which release (`VERSION`), which entry point, and attach the font bytes that reach it if
-you can — every finding so far reproduced with a crafted font under 300 bytes.
+you can — most findings so far reproduced with a crafted font under 300 bytes.
 
 ## What rekha is, and its threat model
 
@@ -18,18 +18,23 @@ CI, not an aspiration:
   and return; every byte they write goes into a buffer the caller owns or an allocation the
   caller's `sd_alloc` hook granted. `.github/workflows/ci.yml` scans every tracked source with
   an *allowlist* (test programs may `write` and `exit`, nothing else; no spawn names, no
-  process / dlopen includes, no inline `asm`).
+  process / dlopen includes, no inline `asm`), and `scripts/api_surface.py` lists every function from outside
+  rekha the library may call, seventeen of them (1.2.6). None makes a syscall itself; `sd_alloc` without a
+  consumer's hook is the standard library's allocator, which asks the kernel for its memory.
 - **Every read is bounded.** A table lies after its own directory and inside the file; a fixed
   field is read only when the table's *declared* length covers it; variable arrays stay inside
   their own table; every outline's `end_pts` strictly increase and stay below `n_points`
   (`src/sfnt.cyr`, "Font files are untrusted input"; CHANGELOG 0.3.11). A lying `loca`, a
   short `hmtx`, an offset past `len` answer nothing, with the reason on the handle.
 - **Caps are refusals, and a composite's cap is a budget.** 4,096 points / 4,096 contours per
-  outline in every loader, 64 glyph loads / 16,384 decoded points / 2,099,200 `gvar`
-  point-passes (512 tuples x 4,100 points) per `rekha_load_glyph`, nesting depth 5, no
+  outline in every loader, 64 glyph loads / 16,384 decoded points / 2,131,968 units
+  of `gvar` work (an axis or a point of a tuple each, or a point number it names past those) per `rekha_load_glyph`, nesting depth 5, no
   cycles; the hint machine takes at most 8,192 stack / storage slots, 4,096 functions, 256
   instruction defs, 16,384 control values, 4,096 zone points, and runs at most 1,000,000
-  instructions per program at a `CALL` depth of 64; a WOFF may inflate at most 1,032:1, a
+  steps for `fpgm`, as many for `prep`, and as many for one glyph load, whatever its components — a step is an
+  instruction, one that a branch or a definition skips, a point or slot that one walks, or 8 values that one
+  pushes (1.2.6) — at a `CALL` depth of 64; a CFF or CFF2 DICT is read to 65,536 bytes, and a variation store's
+  subtables may name 1,048,576 region indexes more than it has bytes (1.2.6); a WOFF may inflate at most 1,032:1, a
   WOFF2 exactly what its header declares and never past 64 MB inflated or rebuilt (FreeType's
   `MAX_SFNT_SIZE`; 1.1.2) (both through sankoch's `*_decompress_capped`); one
   `rekha_font_open` validates at most 1,048,576 `cmap` entries more than the table has bytes (1.2.0). A
@@ -48,12 +53,18 @@ CI, not an aspiration:
 - The consumer's `sd_alloc` hook and what it hands back; sadish's rasterizer; the kernel path
   that serves `fonts/face_data.cyr` (agnos verifies the FNV-1a before exposing it).
 - sankoch's decoders themselves (their own `SECURITY.md`); rekha caps what they may write.
-- Denial of service by *legitimate* size: a 4,096-point glyph or a 1,000,000-instruction
-  program is what the caps permit, by design.
+- Denial of service by *legitimate* size: a 4,096-point glyph, 1,000,000 steps of bytecode (up to 0.4 s), a
+  `gvar` record that spends its whole budget (about 0.1 s a load), or a WOFF2 that inflates to its 64 MB (224 bytes
+  can, and take seconds to open) is what the caps permit, by design.
 - Timing side channels: font parsing is not a secret-dependent computation.
 
 ## Evidence
 
+- **1.2.6** ([the P(-1) dossier](docs/audit/2026-12-24-1.2.6-p-1.md)): no read or write out of bounds was found, over
+  61,600 mutants of real fonts at a guard page and 27,600 damaged WOFF2 files. Denials of service were, in every 1.x
+  release: a 328 KB font whose variation store took 16.6 s to open; one of 8.8 KB whose font program ran 34 s without
+  touching the hint machine's budget, and one of 2 KB whose glyph of 63 components had that budget 63 times, 14 s; and
+  one of 119 KB that took 2.4 s a hinted glyph. Each is bounded above now.
 - **1.2.0** ([CHANGELOG](CHANGELOG.md)): a denial of service in **1.1.2 and 1.1.3**, found by the review of
   the format 14 reader — a 764 KB font whose 65,535 `cmap` records name one table took 52 s to open.
   Fixed with the `cmap` budget above; no real face's chosen map moved.
@@ -73,9 +84,10 @@ CI, not an aspiration:
   changes the digest); since 0.8.2 every gid is also hinted (238,294 hinted loads over the
   mutants at 1.1.2, a refused mutant answering 0 and an empty view, never a fault).
 - **`programs/mutate_test.cyr`** (1.1.2), in CI on every push: the same differential carried past
-  the TrueType face to seven seeds built in code — a CFF face, a CFF2 variable face, a `gvar` /
-  HVAR / MVAR / GPOS face with hinting tables, that face as a stored and a zlib WOFF, as a WOFF2
-  with glyf / loca / hmtx transformed, and the CFF face as a Brotli WOFF2 — 1,000 mutants each,
+  the TrueType face to nine seeds built in code — a CFF face, the same under the Expert charset (1.2.4), a CFF2
+  variable face, a `gvar` / HVAR / MVAR / GPOS face with hinting tables, that face as a stored and a zlib WOFF,
+  as a WOFF2 with glyf / loca / hmtx transformed and as one with hmtx alone (1.2.6), and the CFF face as a
+  Brotli WOFF2 — 1,000 mutants each,
   aimed at the fields the builders mark, with a sentinel gap after every table and every pool
   block so a read past either end shows. Its first run found a 685-byte WOFF2 asking for 21 MB,
   now capped at FreeType's 64 MB. Both loops also sweep every mutant once more under the stdlib's
@@ -86,14 +98,14 @@ CI, not an aspiration:
   programs through the composite loader; 400 face mutants; all 1,750 host TTFs — 0 faults,
   0 canary writes, 0 broken refusal invariants.
 
-There is no `docs/audit/` directory: the audit record is the CHANGELOG, release by release,
-with the measurement each claim rests on.
+The audit records are in [`docs/audit/`](docs/audit/); before 1.1.2 the record is the CHANGELOG, release by
+release, with the measurement each claim rests on.
 
 ## Supported versions
 
 | version | status |
 |---|---|
-| 1.x, and 0.9.x | security fixes, in a patch release with a CHANGELOG entry; 0.9.x → 1.0.0 → 1.1.x is a drop-in (`docs/api/surface.txt` byte-identical) |
+| 1.x, and 0.9.x | security fixes, in a patch release with a CHANGELOG entry; 0.9.x → 1.0.0 → 1.x is a drop-in (`docs/api/surface.txt` only gains names) |
 | 0.8.x and below | not supported — the API is frozen at 0.9.0; move to 1.x |
 
 A fix never changes a documented answer (`docs/api/README.md`, the stability promise); where

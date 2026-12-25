@@ -347,6 +347,7 @@ fn rekha_load_blank(font, gid, depth, ctx): i64 {
         var x = rekha_glyf_origin(font, gid, 0);
         var gv = rekha_gvar_apply(font, gid, 0, 0, 0, 0, 0);
         if (gv == 0 - 1) { return 0; }
+        if (gv < 0) { return rekha_outline_empty(); }
         if (gv == 1) { x = x + rekha_gvar_origin_delta(font, 0); }
         store64(ctx + REKHA_LC_ORIGIN, x);
     }
@@ -400,7 +401,8 @@ fn rekha_load_simple(font, gid, start, end, nc, ctx): i64 {
     # gvar, this is one load and a return (0.4.12).
     # -1: the gvar scratch was refused. That is OOM — rekha_load_glyph's 0 — never the default
     # instance drawn in the varied one's place (1.1.2 audit).
-    # -2: the load's gvar work budget ran out (rekha_gvar_apply_n set OOM "gvar budget"): empty.
+    # -2 / -3: the load's gvar work budget ran out, or the glyph's record is malformed — empty, the code
+    # already set (rekha_gvar_apply_n).
     var gv = rekha_gvar_apply(font, gid, xs, ys, np, nc, end_pts);
     if (gv == 0 - 1) { return 0; }
     if (gv < 0) { return rekha_outline_clear(o); }
@@ -567,7 +569,7 @@ fn rekha_load_composite(font, gid, start, end, depth, ctx): i64 {
             }
             var cgv = rekha_gvar_apply(font, gid, cdx, cdy, n, 0, 0);
             if (cgv == 0 - 1) { return 0; }                                     # OOM, as above
-            if (cgv < 0) { return rekha_outline_empty(); }                      # "gvar budget"
+            if (cgv < 0) { return rekha_outline_empty(); }                      # named already, as above
             if (cgv == 1 && borrowed == 0) { origin = origin + rekha_gvar_origin_delta(font, n); }
         }
     }
@@ -854,7 +856,7 @@ fn rekha_emit_contour(path, xs, ys, oc, cstart, cend, scale, ox, oy): i64 {
 
 # Exactly the verbs and points rekha_emit_contour will push for [cstart, cend], added to the cells
 # `vp` (verbs) and `pp` (points). ⛔ THIS MIRRORS rekha_emit_contour BRANCH FOR BRANCH — the two walk
-# the same flags in the same order, and programs/path_cap_test-style checks assert the totals equal
+# the same flags in the same order, and programs/face_test.cyr asserts the totals equal
 # what the emitted path reports. An estimate that ever came out LOW would still be correct (sadish
 # doubles the array that overflows), just not free.
 fn rekha_contour_size(oc, cstart, cend, vp, pp): i64 {

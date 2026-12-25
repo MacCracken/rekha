@@ -230,7 +230,7 @@ fn rekha_stat_value_axis(font, i, k): i64
 
 Returns pair k of axis value i's axisIndex (u16) into STAT's own design-axis list, or -1 when there is no readable entry or k is outside 0..rekha_stat_value_pairs-1. ⚠ The axisIndex is NOT checked against designAxisCount: it is reported as written, so an out-of-range one is visible rather than quietly clamped; every BYTE read is inside the table. The only STAT accessor with a -1 sentinel. No allocation, no error code.
 
-<!-- src/stat.cyr:208 -->
+<!-- src/stat.cyr:204 -->
 
 ### `rekha_stat_value_value(font, i, k)`
 
@@ -240,7 +240,7 @@ fn rekha_stat_value_value(font, i, k): i64
 
 Returns pair k of axis value i's value on that axis as a signed 16.16 Fixed in user (design) units, e.g. 700 << 16 for wght 700; for format 2 this is the NOMINAL value and its range is rekha_stat_value_min / _max. 0 when there is no readable entry or k is outside 0..rekha_stat_value_pairs-1 (0 is also a legitimate 0.0, so gate on the format and pair count). No allocation, no error code.
 
-<!-- src/stat.cyr:219 -->
+<!-- src/stat.cyr:215 -->
 
 ### `rekha_stat_value_min(font, i)`
 
@@ -250,7 +250,7 @@ fn rekha_stat_value_min(font, i): i64
 
 Returns format 2's rangeMinValue as a signed 16.16 Fixed in user units; 0 for any other format (a format 1 or 3 entry names a point, not a span) or when there is no readable entry. No allocation, no error code.
 
-<!-- src/stat.cyr:229 -->
+<!-- src/stat.cyr:225 -->
 
 ### `rekha_stat_value_max(font, i)`
 
@@ -260,7 +260,7 @@ fn rekha_stat_value_max(font, i): i64
 
 Returns format 2's rangeMaxValue as a signed 16.16 Fixed in user units; 0 for any other format or when there is no readable entry. No allocation, no error code.
 
-<!-- src/stat.cyr:237 -->
+<!-- src/stat.cyr:233 -->
 
 ### `rekha_stat_value_linked(font, i)`
 
@@ -270,4 +270,4 @@ fn rekha_stat_value_linked(font, i): i64
 
 Returns format 3's linkedValue as a signed 16.16 Fixed in user units: the place on the same axis this style's bold-or-equivalent counterpart sits. 0 for any other format or when there is no readable entry. No allocation, no error code.
 
-<!-- src/stat.cyr:246 -->
+<!-- src/stat.cyr:242 -->

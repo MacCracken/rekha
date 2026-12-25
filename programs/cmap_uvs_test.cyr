@@ -594,6 +594,25 @@ fn t_budget(buf): i64 {
     p24(buf, CM + UVS + 10, 0);
     f = opn(buf);
     seq(f, 65, 0xE0164, 1);
+    # ⛔ and the maps come first, whatever the records' order: a table that spends it all, before a format 12
+    # map, which has groups to walk. Through 1.2.5 the font was left with no map at all.
+    tlen = sharing(buf, 200, 6000);
+    prim = UVS + tlen;
+    p16(buf, CM + 2, 2);
+    erec(buf, 0, 0, 5, UVS);
+    erec(buf, 1, 3, 10, prim);
+    p32(buf, CM + prim, 12 << 16);
+    p32(buf, CM + prim + 4, 28);
+    p32(buf, CM + prim + 8, 0);
+    p32(buf, CM + prim + 12, 1);
+    p32(buf, CM + prim + 16, 65);
+    p32(buf, CM + prim + 20, 90);
+    p32(buf, CM + prim + 24, 1);
+    cmap_len(buf, prim + 28);
+    f = opn(buf);
+    check(rekha_char_to_glyph(f, 65), 1);
+    check(rekha_char_to_glyph(f, 90), 26);
+    refuses(f, 65, 0xE0100, REKHA_ERR_BAD_SFNT, BAD_UVS);
     return 0;
 }
 

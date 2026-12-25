@@ -22,7 +22,8 @@
 # scripts/hint_glyph_diff.py. THE DEPARTURES, each stated at its site and pinned in
 # docs/development/roadmap.md:
 #   · rekha REFUSES what FreeType silently tolerates — an index outside a zone, a control value
-#     outside the table, a short stack — and every such site names its instruction; and a refusal
+#     outside the table, a short stack, a zone or contour number there is none of (SZPx, SHZ, SHC), a CINDEX
+#     or INSTCTRL operand out of range — and every such site names its instruction; and a refusal
 #     inside ANY program of a glyph load unhints the WHOLE glyph (rekha_hint_glyph), where FreeType
 #     outside its pedantic mode keeps the partially hinted points and carries on;
 #   · a point index at or above 65536 is refused where FreeType's 16-bit casts wrap it onto a real
@@ -105,8 +106,16 @@ var REKHA_HINT_MAXSTORE = 8192;
 var REKHA_HINT_MAXFDEF  = 4096;
 var REKHA_HINT_MAXIDEF  = 256;
 var REKHA_HINT_MAXCVT   = 16384;
-# A CALL nest deeper than this, or a program longer than this many instructions, is refused. Both
-# are halting guards: JMPR can jump backwards and LOOPCALL can be handed any count.
+# A CALL nest deeper than this, or a run of more steps than this, is refused. Both are halting guards:
+# JMPR can jump backwards and LOOPCALL can be handed any count.
+# ⛔ A STEP IS WORK, NOT AN INSTRUCTION (1.2.6): an instruction is one, and so is each instruction a false IF, a
+# taken ELSE or a definition passes over, each point IUP, SHZ, SHC or a looped instruction walks, each slot
+# MINDEX moves, each 8 values NPUSHB, NPUSHW and GETVARIATION push, and each 32 definitions looked through for one
+# that is not in its number's place. Through 1.2.5 those were free, and the work was the budget times whatever the
+# font put there: an 8.8 KB font program skipped itself for 34 s, and a 1,008-byte glyph's SHZ ran 31 s.
+# ⛔ AND THE BUDGET IS THE LOAD'S (1.2.6). `fpgm` has one, `prep` has one, and one glyph load has one for the
+# programs of all its components: with one for each, 2 KB of font bought 63 of them and 26 s. The most a load takes
+# is 27,192 of them, over the 1,761 hinted faces of the development host at four sizes.
 var REKHA_HINT_MAXDEPTH = 64;
 var REKHA_HINT_BUDGET   = 1000000;
 # ⚠ TrueType is specified on 32-bit signed integers. rekha computes in i64 and CLAMPS every
@@ -171,7 +180,7 @@ var HC_IDEFCAP  = 112;
 var HC_IDEFN    = 120;
 var HC_CVT      = 128;   # the SCALED control values, in F26Dot6. Owned, rewritable, per size
 var HC_CVTCAP   = 136;
-var HC_BUDGET   = 144;   # instructions left in the current run
+var HC_BUDGET   = 144;   # steps left in the current run, or glyph load
 var HC_DEPTH    = 152;   # current CALL nesting
 var HC_FPGMOK   = 160;   # 1 once the font program has run for this face
 var HC_BYTES    = 168;   # the allocation's own size, so programs/hint_test.cyr can pin it
@@ -201,7 +210,7 @@ var HC_SCANCTL  = 376;  var HC_SCANTYPE = 384;
 # the outline being hinted plus its four phantom points. `zp0` / `zp1` / `zp2` choose which one
 # each operand of a point instruction is read through, which is why the two are laid out
 # identically and reached by index rather than by name.
-var HC_ZONE0 = 392;     # the twilight zone descriptor, ZN_SIZE bytes
+var HC_ZONE0 = 392;     # the twilight zone descriptor, ten slots
 var HC_ZONE1 = 472;     # the glyph zone descriptor
 var HC_GZCAP  = 552;    # points the glyph zone can hold, phantom points included
 var HC_GZCCAP = 560;    # contours it can hold
@@ -281,7 +290,6 @@ var ZN_ORGX  = 32;  var ZN_ORGY  = 40;
 var ZN_CURX  = 48;  var ZN_CURY  = 56;
 var ZN_TAGS  = 64;
 var ZN_CTRS  = 72;
-var ZN_SIZE  = 80;
 
 # @public — the tag bits of a hinted point (`rekha_hint_point(.., REKHA_PT_TAGS)`, and
 # `rekha_outline_on_curve` of the hinted view): on-curve, and touched in x / in y.
@@ -455,7 +463,11 @@ public fn rekha_gasp_behavior(font, ppem): i64 {
     var i = 0;
     while (i < n) {
         var r = t + 4 + i * 4;
-        if (rekha_rd_u16(buf, r) >= ppem) { return rekha_rd_u16(buf, r + 2); }
+        var most = rekha_rd_u16(buf, r);
+        # the axes move the first ten limits (MVAR 'gsp0' .. 'gsp9', 1.2.6), the last range excepted, which
+        # is every size there is
+        if (i < 10 && i < n - 1) { most = (most + rekha_mvar_delta(font, REKHA_MVAR_GSP0 + i)) & 65535; }
+        if (most >= ppem) { return rekha_rd_u16(buf, r + 2); }
         i = i + 1;
     }
     return 0;
@@ -506,7 +518,15 @@ fn rekha_hint_muldiv(a, b, c): i64 {
     if (b < 0) { b = 0 - b; s = 0 - s; }
     if (c < 0) { c = 0 - c; s = 0 - s; }
     if (c == 0) { return 0; }
-    var v = (a * b + c / 2) / c;
+    var x = a * b + c / 2;
+    var v = x / c;
+    # ⛔ AN UNSIGNED 64-BIT PRODUCT, as FreeType's is (1.2.6): ISECT at 65,000 pixels passed 2^63 with every
+    # coordinate still far inside 32 bits, and the sum read as a negative number
+    if (x < 0) {
+        v = (x >> 1) / c * 2;
+        x = x - v * c;
+        if (x < 0 || x >= c) { v = v + 1; }
+    }
     if (s < 0) { return 0 - v; }
     return v;
 }
@@ -579,8 +599,8 @@ fn rekha_hint_fail(ctx, code, detail): i64 {
 }
 
 # ================================================================
-# The stack. ⚠ Bounded by the font's OWN maxStackElements, not by a rekha constant: a font that
-# declares 676 gets 676, and overflowing it is the font contradicting itself.
+# The stack. ⚠ Bounded by the font's OWN maxStackElements and FreeType's margin over it, half again
+# and at least 128 slots (rekha_hint_ctx_new): a font that declares 676 gets 1,014.
 # ================================================================
 
 # How deep the stack is, and the value `i` from the BOTTOM — for programs/hint_test.cyr, which
@@ -792,10 +812,13 @@ fn rekha_hint_find_fdef(ctx, n): i64 {
     }
     var i = 0;
     while (i < cnt) {
-        if (load64(at + i * 32) == n) { return at + i * 32; }
+        if (load64(at + i * 32) == n) {
+            rekha_hint_spend(ctx, i / 32);
+            return at + i * 32;
+        }
         i = i + 1;
     }
-    return 0;
+    return 0;                                   # the look is not charged: the run ends, or the table grows by one
 }
 
 # @public — how many functions the font program defined, and whether `n` is one of them. ⚠ The
@@ -880,6 +903,13 @@ public fn rekha_hint_ctx(font, ppem): i64 {
     }
     if (changed == 1) { rekha_hint_run_prep(ctx); }
     rekha_hint_error_clear(ctx);
+    rekha_hint_standing(ctx, 1);
+    return ctx;
+}
+
+# The refusal a font program or a control-value program left, reported again: on the context, and on the font
+# when `tofont` is 1. Its code, REKHA_OK for none.
+fn rekha_hint_standing(ctx, tofont): i64 {
     var code = load64(ctx + HC_FPGMERR);
     var det = load64(ctx + HC_FPGMDET);
     if (code == REKHA_OK) {
@@ -888,9 +918,9 @@ public fn rekha_hint_ctx(font, ppem): i64 {
     }
     if (code != REKHA_OK) {
         rekha_hint_fail(ctx, code, det);
-        rekha_fail(font, code, det);
+        if (tofont != 0) { rekha_fail(load64(ctx + HC_FONT), code, det); }
     }
-    return ctx;
+    return code;
 }
 
 # The axis state of `font` changed (src/var.cyr's setters call this — a FORWARD call from a module
@@ -1211,6 +1241,7 @@ fn rekha_hint_pt_ok(ctx, zn, i, detail): i64 {
 fn rekha_hint_pts_ok(ctx, zn, n, detail): i64 {
     var sp = load64(ctx + HC_SP);
     var st = load64(ctx + HC_STACK);
+    rekha_hint_spend(ctx, n);
     var k = 1;
     while (k <= n) {
         if (rekha_hint_pt_ok(ctx, zn, load64(st + (sp - k) * 8), detail) == 0) { return 0; }
@@ -1458,13 +1489,21 @@ fn rekha_hint_ilen(buf, ip, end): i64 {
     return 1;
 }
 
+# `n` steps of this run's budget for work one instruction did. ⚠ It may leave the budget below 0; the next
+# instruction is then the one refused.
+fn rekha_hint_spend(ctx, n): i64 {
+    store64(ctx + HC_BUDGET, load64(ctx + HC_BUDGET) - n);
+    return 0;
+}
+
 # From the byte after an IF whose condition was false, find where execution resumes: the byte after
 # the matching ELSE when `want_else` is 1, otherwise the byte after the matching EIF. -1 when the
 # IF is never closed. ⚠ Nested IFs are counted; an FDEF inside one is not, because the spec forbids
 # defining a function inside a conditional and rekha_hint_scan_endf refuses the nesting anyway.
-fn rekha_hint_skip_if(buf, ip, end, want_else): i64 {
+fn rekha_hint_skip_if(ctx, buf, ip, end, want_else): i64 {
     var nest = 0;
     while (ip < end) {
+        rekha_hint_spend(ctx, 1);
         var op = load8(buf + ip);
         var ln = rekha_hint_ilen(buf, ip, end);
         if (ln <= 0) { return 0 - 1; }
@@ -1487,8 +1526,9 @@ fn rekha_hint_skip_if(buf, ip, end, want_else): i64 {
 # From the byte after an FDEF or IDEF, find the offset of its ENDF. -1 when there is none, or when
 # another definition opens before it: the spec forbids nesting and a font that does it is telling
 # rekha two different things about where the body ends.
-fn rekha_hint_scan_endf(buf, ip, end): i64 {
+fn rekha_hint_scan_endf(ctx, buf, ip, end): i64 {
     while (ip < end) {
+        rekha_hint_spend(ctx, 1);
         var op = load8(buf + ip);
         if (op == 0x2D) { return ip; }                   # ENDF
         if (op == 0x2C) { return 0 - 1; }                # FDEF inside a definition
@@ -1701,6 +1741,7 @@ fn rekha_hint_op_stack(ctx, op): i64 {
         var s4 = load64(ctx + HC_SP);
         var a4 = load64(ctx + HC_STACK);
         var v = load64(a4 + (s4 - m) * 8);
+        rekha_hint_spend(ctx, m);
         var i = s4 - m;
         while (i < s4 - 1) {
             store64(a4 + i * 8, load64(a4 + (i + 1) * 8));
@@ -2109,6 +2150,7 @@ fn rekha_hint_op_deltac(ctx, op): i64 {
     var n = rekha_hint_pop(ctx);
     if (n < 0) { return rekha_hint_fail(ctx, REKHA_ERR_BAD_HINT, "DELTAC count") - 1; }
     if (rekha_hint_need(ctx, n * 2) == 0) { return 0 - 1; }
+    rekha_hint_spend(ctx, n);
     var band = load64(ctx + HC_PPEM) - load64(ctx + HC_DBASE);
     if (op == 0x74) { band = band - 16; }
     if (op == 0x75) { band = band - 32; }
@@ -2157,6 +2199,7 @@ fn rekha_hint_op_deltac(ctx, op): i64 {
 fn rekha_hint_op_getvariation(ctx): i64 {
     var font = load64(ctx + HC_FONT);
     var n = rekha_var_axis_count(font);
+    rekha_hint_spend(ctx, n / 8);
     var i = 0;
     while (i < n) {
         if (rekha_hint_push(ctx, sd_asr(rekha_var_coord(font, i), 2)) == 0) { return 0 - 1; }
@@ -2448,6 +2491,7 @@ fn rekha_hint_op_shc(ctx, op): i64 {
     }
     var dp: i64[4];
     if (rekha_hint_displacement(ctx, op, &dp, "SHC point") == 0) { return 0 - 1; }
+    rekha_hint_spend(ctx, limit - start);
     var refzn = load64(&dp + 16);
     var refp = load64(&dp + 24);
     var i = start;
@@ -2502,6 +2546,7 @@ fn rekha_hint_op_shz(ctx, op): i64 {
     }
     var dp: i64[4];
     if (rekha_hint_displacement(ctx, op, &dp, "SHZ point") == 0) { return 0 - 1; }
+    rekha_hint_spend(ctx, limit);
     var refzn = load64(&dp + 16);
     var refp = load64(&dp + 24);
     var i = 0;
@@ -2748,20 +2793,7 @@ fn rekha_hint_op_md(ctx, op): i64 {
         d = rekha_hint_project(ctx, rekha_hint_zpt_x(zn0, l) - rekha_hint_zpt_x(zn1, k),
           rekha_hint_zpt_y(zn0, l) - rekha_hint_zpt_y(zn1, k));
     }
-    if ((op & 1) == 0) {
-        var twilight = 0;
-        if (rekha_hint_gep(ctx, 0) == 0) { twilight = 1; }
-        if (rekha_hint_gep(ctx, 1) == 0) { twilight = 1; }
-        if (twilight == 1) {
-            d = rekha_hint_dualproj(ctx, rekha_hint_zorg_x(zn0, l) - rekha_hint_zorg_x(zn1, k),
-              rekha_hint_zorg_y(zn0, l) - rekha_hint_zorg_y(zn1, k));
-        }
-        if (twilight == 0) {
-            d = rekha_hint_dualproj(ctx, rekha_hint_zorus_x(zn0, l) - rekha_hint_zorus_x(zn1, k),
-              rekha_hint_zorus_y(zn0, l) - rekha_hint_zorus_y(zn1, k));
-            d = rekha_hint_mulfix(d, load64(ctx + HC_MSCALE));
-        }
-    }
+    if ((op & 1) == 0) { d = rekha_hint_org_dist(ctx, zn0, l, zn1, k); }
     if (rekha_hint_push(ctx, d) == 0) { return 0 - 1; }
     return 1;
 }
@@ -2779,6 +2811,7 @@ fn rekha_hint_op_deltap(ctx, op): i64 {
     var n = rekha_hint_pop(ctx);
     if (n < 0) { return rekha_hint_fail(ctx, REKHA_ERR_BAD_HINT, "DELTAP count") - 1; }
     if (rekha_hint_need(ctx, n * 2) == 0) { return 0 - 1; }
+    rekha_hint_spend(ctx, n);
     var band = load64(ctx + HC_PPEM) - load64(ctx + HC_DBASE);
     if (op == 0x71) { band = band - 16; }
     if (op == 0x72) { band = band - 32; }
@@ -2840,6 +2873,7 @@ fn rekha_hint_op_fliprg(ctx, op): i64 {
     if (rekha_hint_pt_ok(ctx, zn, hi, nm) == 0) { return 0 - 1; }
     if (rekha_hint_pt_ok(ctx, zn, lo, nm) == 0) { return 0 - 1; }
     var tags = load64(zn + ZN_TAGS);
+    if (hi >= lo) { rekha_hint_spend(ctx, hi - lo + 1); }
     var i = lo;
     while (i <= hi) {
         if (op == 0x81) { store8(tags + i, load8(tags + i) | REKHA_TAG_ONCURVE); }
@@ -3006,6 +3040,7 @@ fn rekha_hint_op_iup(ctx, op): i64 {
     var n = load64(zn + ZN_N);
     if (nc <= 0) { return 1; }
     if (n <= 0) { return 1; }
+    rekha_hint_spend(ctx, n);
     var ax = ZN_ORUSY;
     var mask = REKHA_TAG_TOUCHY;
     if (op == 0x31) { ax = ZN_ORUSX; mask = REKHA_TAG_TOUCHX; }
@@ -3133,7 +3168,10 @@ fn rekha_hint_find_idef(ctx, op): i64 {
     var at = load64(ctx + HC_IDEF);
     var i = 0;
     while (i < n) {
-        if (load64(at + i * 32) == op) { return at + i * 32 + 8; }
+        if (load64(at + i * 32) == op) {
+            rekha_hint_spend(ctx, i / 32);
+            return at + i * 32 + 8;
+        }
         i = i + 1;
     }
     return 0;
@@ -3177,10 +3215,12 @@ fn rekha_hint_exec(ctx, buf, ip, end): i64 {
         var r = 0;
         # ── the eighteen push opcodes ──
         if (op == 0x40) {
+            rekha_hint_spend(ctx, load8(buf + ip + 1) / 8);
             if (rekha_hint_do_push(ctx, buf, ip + 2, load8(buf + ip + 1), 1) == 0) { return 0; }
             r = 1;
         }
         if (op == 0x41) {
+            rekha_hint_spend(ctx, load8(buf + ip + 1) / 8);
             if (rekha_hint_do_push(ctx, buf, ip + 2, load8(buf + ip + 1), 2) == 0) { return 0; }
             r = 1;
         }
@@ -3204,14 +3244,14 @@ fn rekha_hint_exec(ctx, buf, ip, end): i64 {
         if (op == 0x58) {
             if (rekha_hint_need(ctx, 1) == 0) { return 0; }
             if (rekha_hint_pop(ctx) == 0) {
-                nip = rekha_hint_skip_if(buf, nip, end, 1);
+                nip = rekha_hint_skip_if(ctx, buf, nip, end, 1);
                 if (nip < 0) { return rekha_hint_fail(ctx, REKHA_ERR_BAD_HINT, "IF without EIF"); }
             }
             r = 1;
         }
         # An ELSE reached by execution means the THEN branch was taken and is over.
         if (op == 0x1B) {
-            nip = rekha_hint_skip_if(buf, nip, end, 0);
+            nip = rekha_hint_skip_if(ctx, buf, nip, end, 0);
             if (nip < 0) { return rekha_hint_fail(ctx, REKHA_ERR_BAD_HINT, "ELSE without EIF"); }
             r = 1;
         }
@@ -3273,7 +3313,7 @@ fn rekha_hint_exec(ctx, buf, ip, end): i64 {
             if (load64(ctx + HC_RANGE) == 4) {
                 return rekha_hint_fail(ctx, REKHA_ERR_BAD_HINT, "FDEF in glyph program");
             }
-            var e1 = rekha_hint_scan_endf(buf, nip, end);
+            var e1 = rekha_hint_scan_endf(ctx, buf, nip, end);
             if (e1 < 0) { return rekha_hint_fail(ctx, REKHA_ERR_BAD_HINT, "FDEF without ENDF"); }
             var fslot = rekha_hint_find_fdef(ctx, fn1);
             if (fslot == 0) {
@@ -3306,7 +3346,7 @@ fn rekha_hint_exec(ctx, buf, ip, end): i64 {
             # ⚠ An opcode already defined is REDEFINED IN PLACE, and only a new one takes a slot
             # (ref2143/ttinterp.c:3571-3588): a `prep` that defines an instruction runs once per
             # size, and appending each time would fill maxInstructionDefs on the second size.
-            var e2 = rekha_hint_scan_endf(buf, nip, end);
+            var e2 = rekha_hint_scan_endf(ctx, buf, nip, end);
             if (e2 < 0) { return rekha_hint_fail(ctx, REKHA_ERR_BAD_HINT, "IDEF without ENDF"); }
             var ni = load64(ctx + HC_IDEFN);
             var slot = rekha_hint_find_idef(ctx, oc);
@@ -3455,7 +3495,7 @@ fn rekha_hint_run_range(ctx, buf, off, len, range): i64 {
     if (buf == 0) { return rekha_hint_fail(ctx, REKHA_ERR_OTHER, "program"); }
     if (len < 0) { return rekha_hint_fail(ctx, REKHA_ERR_OTHER, "program"); }
     if (len == 0) { return 1; }
-    store64(ctx + HC_BUDGET, REKHA_HINT_BUDGET);
+    if (range != 4) { store64(ctx + HC_BUDGET, REKHA_HINT_BUDGET); }    # a glyph's is its load's
     store64(ctx + HC_DEPTH, 0);
     store64(ctx + HC_RANGE, range);
     var ok = rekha_hint_exec(ctx, buf, off, off + len);
@@ -3465,8 +3505,8 @@ fn rekha_hint_run_range(ctx, buf, off, len, range): i64 {
 
 # How many twilight points a run may address. ⚠ FreeType caps the zone per run at
 # max(30, 2 * (glyph points + control values)) as a guard against malformed bytecode
-# (ref2143/ttinterp.c:7449-7462), and never at fewer than the font declared plus four; rekha caps
-# at the font's own maxTwilightPoints, without the four, so the bound is the smaller of the two.
+# (ref2143/ttinterp.c:7449-7462), where the font declares more; so does rekha, whose declared bound is
+# maxTwilightPoints without FreeType's four over it.
 # rekha_hint_zone_clear still clears them all. `rekha_hint_zone_points(ctx, 0)` answers the bound.
 fn rekha_hint_twilight_bound(ctx): i64 {
     var tz = load64(load64(ctx + HC_FONT) + 800);
@@ -3524,8 +3564,8 @@ fn rekha_hint_run_fpgm(ctx): i64 {
 # distance, the two cut-ins, the single width, delta base and shift, auto-flip, INSTCTRL,
 # SCANCTRL, SCANTYPE (ref2143/ttinterp.c:323-341): the vectors, the reference points, the zone
 # pointers, the loop counter and the rounding state a `prep` set are discarded, and whatever it
-# left on the stack with them. So `rekha_hint_gs` after `rekha_hint_ctx` shows what a glyph program
-# starts from — and the same ten are SNAPSHOTTED into HC_GSSAVE, from which every program of every
+# left on the stack with them. So `rekha_hint_gs` after a `rekha_hint_ctx` that rebuilt the size shows
+# what a glyph program starts from — and the same ten are SNAPSHOTTED into HC_GSSAVE, from which every program of every
 # later glyph load starts (rekha_hint_run_begin). A REFUSED `prep` leaves pure defaults, in the
 # live state and in the snapshot (ref2143/ttobjs.c:997-1000).
 # ⚠ Two things FreeType does that rekha does not, both stated in the CHANGELOG: it zeroes the
@@ -3536,8 +3576,11 @@ fn rekha_hint_run_fpgm(ctx): i64 {
 # applied by rekha_hint_glyph at the next load, in FreeType's order (ref2143/ttgload.c:2269-2274).
 # ⚠ A glyph program's WCVTP at size A is that load's alone; the context re-scaled to size B and
 # back to A answers the fresh scale at both, because this rebuilds first.
+# ⛔ After an axis change there is no size to rebuild until rekha_hint_ctx names one: REKHA_ERR_OTHER "ppem"
+# (1.2.6). `prep` ran here before, reading its size as 0 over control values of the old scale, and answered 1.
 public fn rekha_hint_run_prep(ctx): i64 {
     if (ctx == 0) { return 0; }
+    if (load64(ctx + HC_PPEM) == 0) { return rekha_hint_fail(ctx, REKHA_ERR_OTHER, "ppem"); }
     var font = load64(ctx + HC_FONT);
     store64(ctx + HC_CVT, load64(ctx + HC_CVTS));
     store64(ctx + HC_STORE, load64(ctx + HC_STOS));
@@ -3742,16 +3785,23 @@ fn rekha_hint_phantoms(ctx, gid, xmin, ymax, xs, ys): i64 {
     return 0;
 }
 
+# The detail a refused rekha_hint_gvar is reported with.
+fn rekha_hint_gvar_why(r): i64 {
+    if (r == 0 - 2) { return "gvar budget"; }
+    if (r == 0 - 3) { return "gvar"; }
+    return "gvar scratch";
+}
+
+# ...and the code: a malformed record is the glyph's fault (1.2.6), the other two are allocations.
+fn rekha_hint_gvar_code(r): i64 {
+    if (r == 0 - 3) { return REKHA_ERR_BAD_GLYF; }
+    return REKHA_ERR_OOM;
+}
+
 # gvar over a zone fill: the np points and the four phantoms after them, in one call, then the
 # phantom deltas UNDONE where FreeType zeroes them — pp1 / pp2 on a face with an HVAR table,
 # pp3 / pp4 with a VVAR (ref2143/ttgxvar.c:4671-4684), whose metrics readers already carry those
 # tables' deltas. On a static face, or at the default location, one load and a return.
-# The detail a refused rekha_hint_gvar is reported with.
-fn rekha_hint_gvar_why(r): i64 {
-    if (r == 0 - 2) { return "gvar budget"; }
-    return "gvar scratch";
-}
-
 fn rekha_hint_gvar(font, gid, xs, ys, np, nc, eps): i64 {
     if (rekha_var_live(font) == 0) { return 0; }
     var keep: i64[8];
@@ -3762,7 +3812,7 @@ fn rekha_hint_gvar(font, gid, xs, ys, np, nc, eps): i64 {
         k = k + 1;
     }
     var varied = rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, np + 4);
-    if (varied < 0) { return varied; }              # -1 scratch, -2 work budget: the caller refuses
+    if (varied < 0) { return varied; }              # scratch, work budget, bad record: the caller refuses
     if (varied == 0) { return 0; }
     if (load64(font + 416) != 0) {
         store64(xs + np * 8, load64(&keep));        store64(ys + np * 8, load64(&keep + 32));
@@ -3777,7 +3827,7 @@ fn rekha_hint_gvar(font, gid, xs, ys, np, nc, eps): i64 {
 
 # Point the glyph-zone descriptor at the sub-zone that starts at point `base` and contour `cbase`
 # of zone 1 — `n` points (the four phantoms included), `nc` contours whose ends are relative to
-# `base` — after copying the descriptor as it was into `save` (ZN_SIZE bytes, ten slots), for
+# `base` — after copying the descriptor as it was into `save` (ten slots), for
 # rekha_hint_subzone_restore. ⛔ ONLY EVER INSTALLED OVER THE TOP-LEVEL DESCRIPTOR: a run never
 # nests inside another run, so the pointers offset here are always zone 1's base arrays. This is
 # FreeType's tt_prepare_zone (ref2143/ttgload.c:750-764), except that the ends are stored relative
@@ -3810,8 +3860,8 @@ fn rekha_hint_subzone_restore(ctx, save): i64 {
 # What TT_Run_Context does before EVERY program of a load (ref2143/ttinterp.c:7435-7536), each
 # component's and the composite's alike: the graphics state to the defaults with the post-`prep`
 # snapshot over them, the zone pointers all to the glyph zone, the stack emptied, and the twilight
-# bound recomputed for this zone and kept at the load's running minimum. The budget, the call
-# depth and the range are rekha_hint_run_range's.
+# bound recomputed for this zone and kept at the load's running minimum. The call depth and the range
+# are rekha_hint_run_range's, the budget rekha_hint_load_root's.
 fn rekha_hint_run_begin(ctx): i64 {
     rekha_hint_reset(ctx);
     rekha_hint_gs_restore(ctx);
@@ -3951,7 +4001,7 @@ fn rekha_hint_load_empty(ctx, gid, base, lc): i64 {
     rekha_hint_phantoms(ctx, gid, 0, 0, xs, ys);
     var hv = rekha_hint_gvar(load64(ctx + HC_FONT), gid, xs, ys, 0, 0, 0);
     if (hv < 0) {
-        return rekha_hint_load_fail(ctx, lc, REKHA_ERR_OOM, rekha_hint_gvar_why(hv));
+        return rekha_hint_load_fail(ctx, lc, rekha_hint_gvar_code(hv), rekha_hint_gvar_why(hv));
     }
     rekha_hint_scale_zone(ctx, base, 4);
     store64(lc + LC_NC, 0);
@@ -4032,7 +4082,7 @@ fn rekha_hint_load_simple_at(ctx, gid, start, end, nc, base, cbase, lc): i64 {
     # place answered 1 with REKHA_OK through 1.1.1 (1.1.2 audit)
     var hv = rekha_hint_gvar(font, gid, xs, ys, np, nc, eps);
     if (hv < 0) {
-        return rekha_hint_load_fail(ctx, lc, REKHA_ERR_OOM, rekha_hint_gvar_why(hv));
+        return rekha_hint_load_fail(ctx, lc, rekha_hint_gvar_code(hv), rekha_hint_gvar_why(hv));
     }
     rekha_hint_scale_zone(ctx, base, np + 4);
     store64(lc + LC_NC, nc);
@@ -4120,7 +4170,7 @@ fn rekha_hint_load_composite_at(ctx, gid, start, end, depth, base, cbase, lc): i
       &cdx + n * 8, &cdy + n * 8);
     var hv = rekha_hint_gvar(font, gid, &cdx, &cdy, n, 0, 0);
     if (hv < 0) {
-        return rekha_hint_load_fail(ctx, lc, REKHA_ERR_OOM, rekha_hint_gvar_why(hv));
+        return rekha_hint_load_fail(ctx, lc, rekha_hint_gvar_code(hv), rekha_hint_gvar_why(hv));
     }
     var sc = load64(ctx + HC_SCALE);
     var ppx: i64[4];
@@ -4357,6 +4407,7 @@ fn rekha_hint_load_root(ctx, gid, hinting, lc): i64 {
     store64(lc + LC_NC, 0);
     rekha_hint_load_reset(ctx);
     rekha_gvar_budget_reset(load64(ctx + HC_FONT));   # the load's gvar work budget, as rekha_load_glyph's
+    store64(ctx + HC_BUDGET, REKHA_HINT_BUDGET);      # and its steps, for all its programs (1.2.6)
     var n = rekha_hint_load(ctx, gid, 0, 0, 0, lc);
     if (n < 0) { return 0 - 1; }
     store64(ctx + HC_ZONE1 + ZN_N, n + 4);
@@ -4425,28 +4476,24 @@ fn rekha_hint_finish(ctx, gid, n): i64 {
 # a glyph program is free to move the right phantom (Liberation Sans 'H' at 16 ppem is 12 px there
 # and 11 here), and a composite with USE_MY_METRICS takes its component's.
 # ⚠ Variation instances are hinted OFF-REFERENCE, and stated: the cvt has no `cvar`, and the
-# outline's deltas are rounded per tuple and scaled from whole units. The phantoms follow
+# outline is rounded to whole units before it is scaled. The phantoms follow
 # FreeType: the advance carries its HVAR delta, the left phantom the UNVARIED lsb
 # (rekha_hint_hmetrics) — where rekha_left_side_bearing, the metric reader, applies the lsb map.
 # After an axis change call rekha_hint_ctx again, at the same ppem if you like: the setters mark
-# the context stale and that call re-runs `prep` for the new instance (rekha_hint_axes_changed).
-# A hinted glyph at the default location is bit-exact.
+# the context stale and that call re-runs `prep` for the new instance (rekha_hint_axes_changed). ⛔ Until then
+# this call refuses (REKHA_ERR_OTHER "ppem", 1.2.6): it had hinted the new outline by the old instance's control
+# values, at size 0, and answered 1. A hinted glyph at the default location is bit-exact.
 public fn rekha_hint_glyph(ctx, gid): i64 {
     if (ctx == 0) { return 0; }
     var font = load64(ctx + HC_FONT);
     rekha_hint_error_clear(ctx);
     rekha_font_error_clear(font);
     rekha_hint_view_clear(ctx);
-    var code = load64(ctx + HC_FPGMERR);
-    var det = load64(ctx + HC_FPGMDET);
-    if (code == REKHA_OK) {
-        code = load64(ctx + HC_PREPERR);
-        det = load64(ctx + HC_PREPDET);
+    if (load64(ctx + HC_PPEM) == 0) {
+        rekha_hint_fail(ctx, REKHA_ERR_OTHER, "ppem");
+        return rekha_fail(font, REKHA_ERR_OTHER, "ppem");
     }
-    if (code != REKHA_OK) {
-        rekha_hint_fail(ctx, code, det);
-        return rekha_fail(font, code, det);
-    }
+    if (rekha_hint_standing(ctx, 1) != REKHA_OK) { return 0; }
     var hinting = rekha_hint_load_instctrl(ctx);
     var lc: i64[12];
     var n = rekha_hint_load_root(ctx, gid, hinting, &lc);
@@ -4456,8 +4503,8 @@ public fn rekha_hint_glyph(ctx, gid): i64 {
     }
     if (load64(&lc + LC_KIND) == 1) {
         # a program refused: the glyph again, with nothing run, and the refusal kept
-        code = load64(ctx + HC_ERR);
-        det = load64(ctx + HC_DETAIL);
+        var code = load64(ctx + HC_ERR);
+        var det = load64(ctx + HC_DETAIL);
         rekha_hint_error_clear(ctx);
         rekha_font_error_clear(font);
         n = rekha_hint_load_root(ctx, gid, 0, &lc);
@@ -4489,13 +4536,7 @@ fn rekha_hint_load_simple(ctx, gid): i64 {
     var font = load64(ctx + HC_FONT);
     rekha_hint_error_clear(ctx);
     rekha_hint_view_clear(ctx);
-    var code = load64(ctx + HC_FPGMERR);
-    var det = load64(ctx + HC_FPGMDET);
-    if (code == REKHA_OK) {
-        code = load64(ctx + HC_PREPERR);
-        det = load64(ctx + HC_PREPDET);
-    }
-    if (code != REKHA_OK) { return rekha_hint_fail(ctx, code, det); }
+    if (rekha_hint_standing(ctx, 0) != REKHA_OK) { return 0; }
     rekha_hint_load_instctrl(ctx);
     var lc: i64[12];
     store64(&lc + LC_LOADS, REKHA_GLYPH_MAXLOADS);
@@ -4566,22 +4607,28 @@ public fn rekha_hint_gid(ctx): i64 {
     return load64(ctx + HC_GZGID);
 }
 
+# The one refusal of rekha_hint_to_sdpath that a second call can lift, by address.
+fn rekha_hint_path_why(): i64 { return "sdpath"; }
+
 # @public — the loaded glyph as a positioned sadish SdPath: sd_x = ox + cur_x * 1024, sd_y = oy -
 # cur_y * 1024 (F26Dot6 to 16.16, y flipped), so pass ox / oy on WHOLE PIXELS (n << 16) or the fit
 # the program made is lost. A fresh path each call, exactly sized; an empty glyph gives an empty
 # path with its advance still on rekha_hint_advance_px. 0 for a null context or no glyph loaded
 # (REKHA_ERR_OTHER "no glyph" on the context and the font, nothing allocated) and when an
-# allocation is refused (REKHA_ERR_OOM "sdpath") — never a truncated path.
+# allocation is refused (REKHA_ERR_OOM "sdpath") — never a truncated path. The context keeps the glyph's own
+# refusal, over this one too; "sdpath" there is gone once a call succeeds.
 public fn rekha_hint_to_sdpath(ctx, ox, oy): i64 {
     if (ctx == 0) { return 0; }
     var font = load64(ctx + HC_FONT);
+    rekha_font_error_clear(font);               # as every call that can set the font's code does (1.2.6)
+    if (load64(ctx + HC_DETAIL) == rekha_hint_path_why()) { rekha_hint_error_clear(ctx); }
     if (load64(ctx + HC_GZGID) < 0) {
         rekha_hint_fail(ctx, REKHA_ERR_OTHER, "no glyph");
         return rekha_fail(font, REKHA_ERR_OTHER, "no glyph");
     }
     var p = rekha_outline_to_sdpath(ctx + HC_VIEW, 1024, ox, oy);
     if (p == 0) {
-        rekha_hint_fail(ctx, REKHA_ERR_OOM, "sdpath");
+        if (load64(ctx + HC_ERR) == REKHA_OK) { rekha_hint_fail(ctx, REKHA_ERR_OOM, rekha_hint_path_why()); }
         return rekha_fail(font, REKHA_ERR_OOM, "sdpath");
     }
     return p;

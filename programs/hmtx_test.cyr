@@ -154,6 +154,7 @@ fn main(): i64 {
         var bad = "hmtx_test: FAIL\n";
         syscall(1, 2, bad, strlen(bad));
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

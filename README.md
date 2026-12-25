@@ -1,6 +1,6 @@
 # rekha
 
-Version: 1.2.5
+Version: 1.2.6
 
 **rekha** (रेखा — Sanskrit/Hindi: *line / outline / contour / stroke*) is
 a pure-Cyrius vector/outline font subsystem for AGNOS. It parses
@@ -45,8 +45,8 @@ yet is [`docs/development/roadmap.md`](docs/development/roadmap.md).
 ⚠ The two web containers are **opt-in**: they live in `dist/rekha-woff.cyr` (`[lib.woff]`) and bring
 sankoch with them. `dist/rekha.cyr` never requires it.
 ⚠ A rebuilt WOFF2 `glyf` is **not** byte-identical to the original and cannot be — the spec permits
-several encodings of one outline. rekha's is deterministic and plain: one flag byte per point, no
-REPEAT run-length. And there is **no independent WOFF2-collection decoder** to check against;
+several encodings of one outline. rekha's is deterministic and short: of 268 web fonts here with 16-bit glyph
+offsets, whose `glyf` must stay under 128 KB, none grew. A WOFF 1.0 comes back bit for bit. And there is **no independent WOFF2-collection decoder** to check against;
 fontTools has no collection support in its WOFF2 reader or writer at all, so what anchors 0.4.10 is
 the outcome — the rebuilt `.ttc` matching one fontTools authored, face for face.
 
@@ -211,7 +211,7 @@ out of it, and `scripts/hint_glyph_diff.py` sweeps any hinted face on the host g
 says which point of which glyph disagrees. ⭐ Since 1.2.1 these run in a workflow of their own,
 `.github/workflows/differentials.yml`, on a FreeType 2.14.3 built from its pinned release: both
 generated modules must come back byte for byte, and the whole face and 12 other hinted fonts must
-agree. It also compares characters, unhinted outlines, WOFF2, kerning and variation sequences over 28
+agree. It also compares characters, unhinted outlines, WOFF2, kerning and variation sequences over 32
 pinned fonts, and with HarfBuzz the one kerning format the other two do not read ([ADR 0011](docs/adr/0011-the-pinned-reference-comparisons.md)).
 
 ### Safety
@@ -221,7 +221,7 @@ fan-out that could demand gigabytes. The invariant now enforced: every table lie
 directory and inside the file, a fixed field is read only when its table's DECLARED length covers
 it, variable arrays stay inside their own table, and every outline's `end_pts` strictly increase and
 stay `< n_points`. Load caps — 4,096 points / 4,096 contours per outline, 64 glyph loads, 16,384
-decoded points and 2,099,200 `gvar` point-passes per `rekha_load_glyph`, nesting depth 5, no
+decoded points and 2,131,968 units of `gvar` work per `rekha_load_glyph`, nesting depth 5, no
 component cycles — yield an EMPTY glyph, never a partial one. `programs/hostile_test.cyr` is the standing corpus: a crafted font per audit
 class, a seeded mutation sweep, and an A/B sentinel differential across the allocation seam;
 `programs/mutate_test.cyr` carries that sweep to CFF, CFF2, the variation tables, GPOS and both web
@@ -270,8 +270,9 @@ call lands in a minor, a fix measured against the font or FreeType in a patch):
 | ~~**1.2.3 — `cmap` formats 2, 8 and 10**~~ | **Shipped.** Read in a font that has no other map, which drew `.notdef` for everything before; no font that had one changes. Compared with FreeType over 180 sound and 6,000 broken tables: 0 mismatched. No installed font of 2,174 carries one. No surface change. |
 | ~~**1.2.4 — the last CFF refusals, and what no suite ran**~~ | **Shipped.** An accented glyph (`seac`) through a predefined Expert charset, and a CFF2 font whose FDSelect is format 4: both refused before, both read now, 0 mismatched against FreeType and fontTools. No installed font of 2,174 carries either. The suites take 97.5% of the library's branches, from 89.4%. No surface change. |
 | ~~**1.2.5 — `kern` format 2**~~ | **Shipped.** The class-based kerning table, skipped before, is read in Microsoft's form and Apple's: 0 pairs differ from HarfBuzz over 800 sound tables and a real font, and over 2,400 broken ones rekha answers HarfBuzz's number or nothing. FreeType and fontTools read none. No installed font of 2,165 carries one. No surface change. It closes the 1.2.x line. |
+| ~~**1.2.6 — the second P(-1) audit**~~ | **Shipped.** The whole library, reviewed twice: 87 findings, 5 of them HIGH, each fixed with a test, corrected in the docs or recorded. ⚠ **A variable `glyf` font between its masters moves**, by 1 to 4 units, to where FreeType draws it; nothing else does over 2,184 installed faces and 314 web fonts. A sound WOFF2 is no longer refused for a short `loca`, and hostile fonts that took 14 to 34 s to open or hint take a fraction of a second. The pinned corpus is 32 fonts, variable ones among them. No surface change. |
 | ▶ **1.3.x — metrics for composites and variable fonts** | Resolvers beside the O(1) readers — `USE_MY_METRICS`, `gvar` phantom advances, the HVAR rsb map, GPOS kerning that follows the axes (1.3.0); `avar` 2.0's variation store (1.3.1). |
-| **1.4.x — the web containers, completed** | `_why` twins for the container opens, the metadata and private blocks, one inflate per WOFF2 collection (1.4.0); the 1.2 – 1.4 closeout P(-1) (1.4.1). |
+| **1.4.x — the web containers, completed** | `_why` twins for the container opens, the metadata and private blocks, one inflate per WOFF2 collection (1.4.0); the 1.3 – 1.4 closeout P(-1) (1.4.1). |
 | **1.5.x – 1.9.x — opens on request** | Each waits for a consumer or a decision and keeps its number: opt-in FreeType fallbacks, settable `GETINFO` and an `hdmx` advance (1.5.x), the default face as an `[embed]` profile (1.6), `COLR` v0 + `CPAL` (1.7), consumer-shaped readers (1.8), CFF hinting and `COLR` v1 (1.9). |
 
 ⛔ **Out of scope, committed:** text shaping and layout (GSUB, GPOS beyond pair kerning, BiDi,

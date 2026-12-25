@@ -500,12 +500,13 @@ fn t_refuse(): i64 {
     check(wght(900), 1);
     adv4(500, 600, 700, 800);
 
-    # mapCount 0
+    # mapCount 0 is NOT one (1.2.6): the glyph id is the row, FreeType's and HarfBuzz's rule. Through 1.2.5
+    # HVAR stayed the advance's source and moved nothing
     opts_reset();
     o_map = 4;
     check(openf() != 0, 1);
     check(wght(900), 1);
-    adv4(500, 600, 700, 800);
+    adv4(600, 800, 1000, 1200);
 
     # a region index past the region list
     opts_reset();
@@ -588,7 +589,19 @@ fn t_refuse(): i64 {
     # ...as a SUCCESS with 0, not a refusal (white box: the store reader's own answer)
     var hv = load64(g_f + 416);
     var d: i64[1];
-    check(rekha_ivs_delta(g_f, hv + rekha_rd_u32(FB, hv + 4), load64(g_f + 424), 0, 0, &d), 1);
+    var hsc = rekha_metric_scalars(g_f, REKHA_IVS_HVAR);
+    # ⛔ worked out once for an axis setting, not per query (1.2.6): a second asking reads what the first left,
+    # until the axis moves
+    check(load64(hsc), 2);
+    check(load64(hsc + 8), 65536);
+    store64(hsc + 8, 77);
+    check(load64(rekha_metric_scalars(g_f, REKHA_IVS_HVAR) + 8), 77);
+    check(load64(rekha_metric_scalars(g_f, REKHA_IVS_MVAR)), 1);
+    check(load64(rekha_metric_scalars(g_f, REKHA_IVS_VVAR)), 0);
+    check(wght(900), 1);
+    check(load64(hsc), 0 - 1);
+    check(load64(rekha_metric_scalars(g_f, REKHA_IVS_HVAR) + 8), 65536);
+    check(rekha_ivs_delta(FB, hv + rekha_rd_u32(FB, hv + 4), load64(g_f + 424), 0, 0, hsc, &d), 1);
     check(load64(&d), 0);
     return 0;
 }
@@ -656,6 +669,7 @@ fn main(): i64 {
         fmt_int(g_n);
         syscall(1, 1, " checks)\n", 9);
     }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
     return g_fails;
 }
 

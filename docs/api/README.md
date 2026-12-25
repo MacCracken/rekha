@@ -48,11 +48,11 @@ kerning query on a GPOS face *outside* that scope — each allocates a block the
 
 **2. Test the answer first, ask `rekha_font_error` second.** A refusal is a sentinel — `0` for
 a handle, a count, a pointer or a metric; an empty path or an empty outline for a glyph — and
-the *reason* is on the handle: `rekha_font_error(font)` is a `RekhaErrCode` and
-`rekha_font_error_detail(font)` a static string naming the table or field. Every public call
-that can refuse clears the slot on entry, so a code describes the call you are holding.
-`0` from a metric reader means *unknown*, not *zero*: the code tells them apart (`REKHA_OK`
-with a legal zero). The open family has no handle to record into, so `rekha_font_open_why` and
+for the character, glyph and hinting calls [`errors.md`](errors.md) lists, the *reason* is on the
+handle: `rekha_font_error(font)` is a `RekhaErrCode` and `rekha_font_error_detail(font)` a static
+string naming the table or field. Those calls clear the slot on entry, so a code describes the
+call you are holding, and an advance of `0` with `REKHA_OK` is a legal zero. The others neither
+set nor clear it: ask the table's probe (`rekha_vhea_present`, …) instead. The open family has no handle to record into, so `rekha_font_open_why` and
 `rekha_font_open_index_why` take a caller's slot instead ([`errors.md`](errors.md)).
 
 **3. Units.** Design units (the em square is `rekha_units_per_em`) for everything a table
@@ -67,8 +67,8 @@ contradicts itself yields the sentinel and a code — never a plausible wrong nu
 stated as values, not names: an outline holds at most **4,096 points** and **4,096 contours**
 in every loader (128 contours, in the composite merge only, through 1.1.1); a composite nests
 **5** deep and may load **64** glyphs / **16,384** points per `rekha_load_glyph`, which may
-spend **2,099,200** gvar point-passes (512 tuples x 4,100 points); a collection has at most
-**1,024** faces; one open validates at most **1,048,576** `cmap` entries more than the table has bytes (1.2.0); the hint machine runs at most **1,000,000** instructions per program at a
+spend **2,131,968** units of `gvar` work (a tuple costs an axis each and, when it applies, the glyph's points or the points it names, whichever is more); a collection has at most
+**1,024** faces; one open validates at most **1,048,576** `cmap` entries more than the table has bytes (1.2.0); one variation store's subtables may name at most **1,048,576** region indexes more than the store has bytes, and a CFF or CFF2 DICT is read to **65,536** bytes (1.2.6); the hint machine runs at most **1,000,000** steps for `fpgm`, as many for `prep`, and as many for all the programs of one glyph load (a step is an instruction, one skipped, a point or slot one walks, or 8 values one pushes; 1.2.6) at a
 `CALL` depth of **64**, and takes a `maxp` that declares at most 5,461 stack elements (8,192
 slots once FreeType's margin of half again is added), 8,192 storage slots, 4,096 functions,
 256 instruction defs, 16,384 control values, 4,096 twilight points and 4,092 glyph points (4,096
