@@ -119,7 +119,7 @@ fn rekha_rd_i8(buf, off): i64 {
 }
 
 # ================================================================
-# RekhaFont — parsed SFNT handle (REKHA_FONT_SIZE = 848 bytes).
+# RekhaFont — parsed SFNT handle (REKHA_FONT_SIZE = 864 bytes).
 #   +0   data        (ptr — the raw font byte buffer, borrowed not owned)
 #   +8   len         (i64 — byte length of `data`)
 #   +16  sfnt_ver    (i64 — sfntVersion u32; 0x00010000 = TrueType)
@@ -159,9 +159,9 @@ fn rekha_rd_i8(buf, off): i64 {
 #   +280 axis_count  +288 axis_size (fvar's own axisSize, so a longer record still indexes right)
 #   +296 avar        (i64 — the avar table, 0 = none)   +304 file_len (bounds the CFF2 store)
 #   +312 var_coords  (i64 — normalized coordinates, one 16.16 per axis; 0 until an axis is set)
-#   +320 var_scalars (i64 — one 16.16 scalar per region of the CFF2 variation store; 0 until set. In the 32
-#                      bytes before it, that store's region count and the scalar arrays of HVAR, VVAR and
-#                      MVAR: rekha_var_build_scalars, src/var.cyr)
+#   +320 var_scalars (i64 — one 16.16 scalar per region of the CFF2 variation store; 0 until set. In the 40
+#                      bytes before it, that store's region count and the scalar arrays of HVAR, VVAR, MVAR
+#                      and GDEF: rekha_var_build_scalars, src/var.cyr)
 #   +336 gvar        (i64 — the 'gvar' table, 0 = the font has none)
 #   +344 gvar_scratch (i64 — the per-glyph delta / touched scratch, allocated by rekha_var_set_axis)
 #   +352 file_len     (again, so gvar's reads are bounded without another indirection). 0.4.12.
@@ -182,6 +182,9 @@ fn rekha_rd_i8(buf, off): i64 {
 #   +832 uvs_sub  +840 uvs_n (i64 — the cmap's format 14 subtable, ABSOLUTE offset, and its variation
 #                      selector record count. 0 and 0 = the font has none; 0 and -1 = it has one
 #                      and it was refused at open, which rekha_char_variant_to_glyph reports. 1.2.0.)
+#   +848 gdef_ivs  +856 gdef_end (i64 — GDEF's ItemVariationStore, ABSOLUTE offset, and that table's end:
+#                      where a GPOS kern's variation is. 0 = none, refused at open, or a face with no axes
+#                      or no GPOS to ask for it. 1.3.0.)
 #   +672 err_code  +680 err_detail (i64 — why THIS font's last public call refused, and a static
 #                      cstring naming where. Cleared at the top of every public call that can set
 #                      it, so it describes the LAST call and not the last failure ever. 0.7.0.)
@@ -242,8 +245,9 @@ fn rekha_rd_i8(buf, off): i64 {
 # ================================================================
 
 # @public — the bytes one handle costs: the one sd_alloc of rekha_font_open. ⚠ Frozen by NAME, not
-# by value: it grew 832 → 848 at 1.2.0 and may grow again in a minor release; size by the name.
-public var REKHA_FONT_SIZE = 848;
+# by value: it grew 832 → 848 at 1.2.0 and 848 → 864 at 1.3.0, and may grow again in a minor
+# release; size by the name.
+public var REKHA_FONT_SIZE = 864;
 
 fn rekha_font_data(f): i64       { return load64(f); }
 fn rekha_font_len(f): i64        { return load64(f + 8); }

@@ -86,6 +86,9 @@ include "src/post.cyr"
 # vert.cyr is the vertical half of the metrics: vhea, vmtx, VORG and VVAR. It uses hvar.cyr's
 # variation-store readers and var.cyr's live-axis check, so it follows both.
 include "src/vert.cyr"
+# metrics.cyr answers the advances and the right side bearing a glyph is DRAWN with, over sfnt.cyr's
+# and vert.cyr's readers, glyf.cyr's records and gvar.cyr's phantom points. Nothing calls into it.
+include "src/metrics.cyr"
 include "src/gpos.cyr"
 include "src/kern.cyr"
 # hint.cyr is the TrueType bytecode interpreter: cvt / fpgm / prep / gasp, and the machine that

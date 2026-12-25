@@ -404,6 +404,10 @@ fn t_null(): i64 {
     check(rekha_hint_advance_px(0), 0);
     check(rekha_hint_gid(0), 0 - 1);
     check(rekha_left_side_bearing(0, 1), 0);
+    check(rekha_right_side_bearing(0, 1), 0);
+    check(rekha_advance_width_resolved(0, 1), 0);
+    check(rekha_advance_height_resolved(0, 1), 0);
+    check(rekha_kern_pair_varied(0, 1, 2), 0);
 
     # rekha_font_open's own refusals
     fb_reset();
@@ -1293,6 +1297,66 @@ fn t_kern(): i64 {
     return 0;
 }
 
+# 1.3.0: the walk down USE_MY_METRICS components. Every glyph below is asked for its advance as it is drawn by the
+# sweep too, between two sentinels; here, what each is refused for, or whose advance it answers.
+var HB_MINE = 0x200;
+
+fn metrics_of(f, gid, code): i64 {
+    var w = rekha_advance_width_resolved(f, gid);
+    check(rekha_font_error(f), code);
+    rekha_right_side_bearing(f, gid);
+    check(rekha_font_error(f), code);
+    return w;
+}
+
+fn t_borrow(): i64 {
+    g_sec = "1.3.0 borrowed metrics";
+    fb_reset();
+    fb_triangle();                                       # 0
+    fb_comp_begin(); fb_comp(HB_XY | HB_MINE, 1, 0, 0);  # 1: its own
+    fb_comp_begin(); fb_comp(HB_XY | HB_MINE, 3, 0, 0);  # 2 and 3: each other's
+    fb_comp_begin(); fb_comp(HB_XY | HB_MINE, 2, 0, 0);
+    fb_comp_begin(); fb_comp(HB_XY | HB_MINE, 200, 0, 0);          # 4: a glyph the font has not
+    var i = 5;                                           # 5: 0's; 6: 5's; to 10, six levels under glyph 0's
+    fb_comp_begin(); fb_comp(HB_XY | HB_MINE, 0, 0, 0);
+    while (i < 10) {
+        fb_comp_begin(); fb_comp(HB_XY | HB_MINE, i, 0, 0);
+        i = i + 1;
+    }
+    var full = fb_comp_begin();                          # 11: 62 of glyph 1, which cannot be drawn, and 0's metrics
+    i = 0;
+    while (i < 62) { fb_comp(HB_XY | HB_MORE, 1, 0, 0); i = i + 1; }
+    fb_comp(HB_XY | HB_MINE, 0, 0, 0);
+    var over = fb_comp_begin();                          # 12: one more than a load may have
+    i = 0;
+    while (i < 63) { fb_comp(HB_XY | HB_MORE, 0, 0, 0); i = i + 1; }
+    fb_comp(HB_XY | HB_MINE, 0, 0, 0);
+    var endless = fb_comp_begin();                       # 13: says there is more, at the end of glyf and of the file
+    fb_comp(HB_XY | HB_MORE | HB_MINE, 0, 0, 0);
+    var len = fb_build(g_fb);
+    var f = hb_corpus(g_fb, len);
+    var w = rekha_advance_width(f, 0);
+    check(w > 0, 1);
+    check(metrics_of(f, 0, REKHA_OK), w);
+    check(metrics_of(f, 1, REKHA_ERR_OOM), 0);
+    check(metrics_of(f, 2, REKHA_ERR_OOM), 0);
+    check(metrics_of(f, 3, REKHA_ERR_OOM), 0);
+    metrics_of(f, 4, load_code(f, 4));
+    check(metrics_of(f, 5, REKHA_OK), w);
+    check(metrics_of(f, 9, REKHA_OK), w);
+    check(metrics_of(f, 10, REKHA_ERR_OOM), 0);
+    check(metrics_of(f, full, REKHA_OK), w);
+    check(metrics_of(f, over, REKHA_ERR_OOM), 0);
+    check(metrics_of(f, endless, REKHA_ERR_TRUNCATED), 0);
+    return 0;
+}
+
+# what loading the glyph is refused for
+fn load_code(f, gid): i64 {
+    rekha_load_glyph(f, gid);
+    return rekha_font_error(f);
+}
+
 # R-20: a table overlapping the offset table / directory is invalid; offset == dir_end is allowed.
 fn t_r20(): i64 {
     g_sec = "R-20 directory overlap";
@@ -1774,6 +1838,7 @@ fn main(): i64 {
     t_cmap_fmt();
     t_uvs();
     t_kern();
+    t_borrow();
     t_r20();
     t_prefix();
     t_pointmatch();

@@ -35,6 +35,15 @@ kern-format2:   outside a class table       169562 pairs,     0 of them HarfBuzz
 kern-format2:   past the end                  2823 pairs,     0 of them HarfBuzz's
 kern-format2:   the subtable is short       154607 pairs,     0 of them HarfBuzz's
 kern-format2: kern_f2_diff: PASS
+resolved: FreeType 2.14.3, HarfBuzz 15.0.0
+resolved: metrics: 400 fonts at 1600 places, 22852 glyphs, 5768 of them with another's metrics, 13195 advances out of gvar: 0 mismatched
+resolved: metrics: 16180 advance heights; 22852 right side bearings, 4793 by HVAR's map, 9377 by the outline
+resolved: metrics: a unit off, 651 advances whose ends FreeType rounds apart, 0 next to a half in HarfBuzz and 1 bearings; 182 below 0, 111 faults of HarfBuzz
+resolved: kerning: 300 fonts at 1200 places, 634800 pairs, 222859 kerned, 41950 moved by the axes: 0 mismatched
+resolved: kerning: next to a half, 9 pairs the other way in HarfBuzz and 9 in fontTools
+resolved: broken: 1500 fonts, 144000 pairs, 5113 moved by the axes: 0 mismatched
+resolved: broken: otherwise in HarfBuzz, 2 pairs for an axis at 0 under a region out of order, 49 for rows past the table, 215 for a store over other axes or regions, 167 for a newer minor, 37 for a delta past 2^20
+resolved: resolved_diff: PASS
 hint-unit-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 39 fonts, 167 programs (33 composite rows), 9208 lines, 699812 bytes (cap 900000), lint --strict and fmt clean
 hint-unit-vectors: programs/hint_unit_vectors.cyr is what the reference answers
 hint-glyph-vectors: wrote build/differentials/regenerated.cyr: FreeType 2.14.3, 31 glyphs, 233 rows, 5372 points, 4545 lines, lint --strict and fmt clean
@@ -76,3 +85,8 @@ corpus-uvs: synthetic fonts share 315 lists between selectors
 corpus-uvs: synthetic    60 fonts,  165922 listed sequences,   565942 questions: 0 mismatches
 corpus-uvs: broken     3000 tables,  1466800 questions: 2584 refused by both, 416 kept by both: 0 mismatches
 corpus-uvs: uvs_diff: PASS
+corpus-resolved: FreeType 2.14.3, HarfBuzz 15.0.0
+corpus-resolved: 23 fonts at 62 places, 101062 glyphs, 23505 of them with another's metrics, 12637 advances out of gvar: 0 mismatched
+corpus-resolved: a unit off, 0 advances whose ends FreeType rounds apart and 7 next to a half in HarfBuzz; 4739 bearings; 0 faults of HarfBuzz; 0 outlines past 4096 points
+corpus-resolved: kerning: 57600 pairs, 8445 kerned, 7120 moved by the axes, 0 the other way next to a half in fontTools
+corpus-resolved: resolved_diff: PASS

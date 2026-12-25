@@ -9,6 +9,10 @@ default axis location — and from the legacy `kern` table (formats 0 and 2) oth
 wants one source only. `rekha_char_kern` is the codepoint form; `rekha_kern_pair_px` the
 pixel form, rounded half up.
 
+**A variable font's kerning (1.3.0).** Those calls answer the default instance's kern whatever the axes say.
+`rekha_kern_pair_varied` answers the kern at the current axis setting: 'AV' in AdwaitaSans is -140 of 2,048 units at
+weight 400, the default, and -180 at 900.
+
 ## Functions
 
 ### `rekha_gpos_kern_present(font)`
@@ -19,7 +23,7 @@ fn rekha_gpos_kern_present(font): i64
 
 Answers 1 when the font carries a version-1 GPOS table with at least one `kern` FeatureRecord whose lookups resolve (any lookup type — a feature whose lookups are all types rekha skips still answers 1; `programs/gpos_test.cyr` holds it to that), else 0; 0 for a null handle. The first call lazily resolves the lookups into one sd_alloc of REKHA_GPOS_MAXLOOKUP x 8 = 512 bytes and writes the handle (+592/+600), so it is not thread-safe across a shared handle. 0 also when that walk is refused (a 65th distinct lookup, more than REKHA_GPOS_MAXPAIRS entries walked, or more than REKHA_GPOS_MAXSUB subtables kept); a refused allocation is not cached, so the next query tries again. It never sets a RekhaErrCode: rekha_font_error is untouched by anything in gpos.cyr.
 
-<!-- src/gpos.cyr:340 -->
+<!-- src/gpos.cyr:403 -->
 
 ### `rekha_gpos_kern_pair(font, l, r)`
 
@@ -29,7 +33,7 @@ fn rekha_gpos_kern_pair(font, l, r): i64
 
 The first glyph's XAdvance adjustment for glyph pair (l, r) from GPOS alone, in design (font) units, usually negative. Returns 0 — with NO RekhaErrCode recorded — for a null font, l or r < 0 or > 65535, no GPOS, no `kern` feature, or a pair no PairPos matches, so 0 is indistinguishable from a real kern of zero except via rekha_gpos_kern_present / rekha_kern_source. ⛔ Lookups ACCUMULATE (the sum over every deduplicated `kern`-feature lookup) while within one lookup the FIRST subtable that matches wins; only lookup type 2 (or 9 wrapping a 2) is consulted; Device / VariationIndex deltas are ignored so a variable font answers its default instance; the first query allocates 512 bytes via rekha_gpos_lookups.
 
-<!-- src/gpos.cyr:351 -->
+<!-- src/gpos.cyr:414 -->
 
 ### `rekha_kern_present(font)`
 
@@ -71,6 +75,16 @@ THE kerning adjustment for glyph pair (l, r) in design units, from wherever the 
 
 <!-- src/kern.cyr:300 -->
 
+### `rekha_kern_pair_varied(font, l, r)`
+
+```cyrius
+fn rekha_kern_pair_varied(font, l, r): i64
+```
+
+The same adjustment at the current axis setting, in design units; since 1.3.0. Each GPOS value takes the delta its VariationIndex table names in GDEF's variation store, each delta rounded half up. It is `rekha_kern_pair`'s number at the default location, for a value with no such table, for a store or a row that cannot be read (that value stays at its default, never half-varied), for a pair whose lookups together would add up more than 32,768 region deltas (none of its values moves then), and for a font kerned by the legacy `kern` table, which has no variation. Returns 0 where `rekha_kern_pair` does; records no RekhaErrCode; allocates nothing itself (the first GPOS query on a handle resolves 512 B, as `rekha_kern_pair` says). ⚠ There is no pixel form: scale it as `rekha_kern_pair_px` scales, `floor((v * px_size + upem / 2) / upem)`, and note that `/` rounds a negative number towards 0. Hinting Device tables (formats 1 to 3) and GPOS FeatureVariations are not applied; no installed face has the first behind its kerning.
+
+<!-- src/kern.cyr:312 -->
+
 ### `rekha_kern_pair_px(font, l, r, px_size)`
 
 ```cyrius
@@ -79,7 +93,7 @@ fn rekha_kern_pair_px(font, l, r, px_size): i64
 
 The same adjustment as rekha_kern_pair scaled to whole pixels at `px_size`: floor((v * px_size + upem / 2) / upem), i.e. rounded HALF UP as every other rounding in rekha is. ⚠ Half up, not half away from zero: -1.5 px comes back -1. Returns 0 when units-per-em is <= 0 (including a 0 handle) or when the design-unit adjustment is 0; records no RekhaErrCode and allocates nothing itself (the first GPOS query on a handle resolves 512 B, as rekha_kern_pair says).
 
-<!-- src/kern.cyr:307 -->
+<!-- src/kern.cyr:319 -->
 
 ### `rekha_char_kern(font, cp1, cp2)`
 
@@ -89,4 +103,4 @@ fn rekha_char_kern(font, cp1, cp2): i64
 
 The kerning adjustment between two CHARACTERS (codepoints cp1, cp2) in design units, mapped through cmap then answered by rekha_kern_pair. Returns 0 when either codepoint maps to gid 0 (unmapped, or no usable cmap) or the handle is 0; clears and may set rekha_font_error through rekha_char_to_glyph (OTHER "codepoint", NO_TABLE "cmap", BAD_SFNT "cmap glyph id"), and allocates nothing itself (the first GPOS query on a handle resolves 512 B, as rekha_kern_pair says).
 
-<!-- src/kern.cyr:317 -->
+<!-- src/kern.cyr:329 -->

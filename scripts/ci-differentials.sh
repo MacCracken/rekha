@@ -9,12 +9,12 @@
 #     python3 -m pip install --require-hashes -r scripts/requirements-differentials.txt
 # PYTHON names another interpreter, a virtual environment's for one.
 #
-#   built    fonts the scripts build themselves, against fontTools, FreeType for cff-rare and
-#            cmap-formats, and HarfBuzz for kern-format2
+#   built    fonts the scripts build themselves, against fontTools, FreeType for cff-rare,
+#            cmap-formats and resolved, and HarfBuzz for kern-format2 and resolved
 #   hinting  the committed vectors regenerated from FreeType and compared byte for byte, and every glyph of
 #            the embedded face at ten sizes
-#   corpus   the pinned fonts: characters, outlines, hinting, WOFF2, kerning; variation sequences, there
-#            and in the fonts scripts/uvs_diff.py builds and breaks
+#   corpus   the pinned fonts: characters, outlines, hinting, WOFF2, kerning, the resolved metrics; variation
+#            sequences, there and in the fonts scripts/uvs_diff.py builds and breaks
 #
 # ⛔ EXIT 0 IS NOT ENOUGH TO PASS. Several of these scripts skip a font they cannot parse, and a run that
 # compared nothing has no mismatches either. Every input is pinned, so the totals are known: each check
@@ -78,6 +78,7 @@ check cff-rare "$python" scripts/cff_rare_diff.py
 check metrics-var "$python" scripts/metrics_var_diff.py
 check cmap-formats "$python" scripts/cmap_fmt_diff.py
 check kern-format2 "$python" scripts/kern_f2_diff.py
+check resolved "$python" scripts/resolved_diff.py
 
 group=hinting
 check hint-unit-vectors regenerate hint_unit_vectors.py programs/hint_unit_vectors.cyr
@@ -95,6 +96,7 @@ check corpus-kern "$python" scripts/kern_diff.py "$corpus"
 check corpus-kern-f2 "$python" scripts/kern_f2_diff.py "$corpus"
 check corpus-gpos "$python" scripts/gpos_kern_diff.py "$corpus"
 check corpus-uvs "$python" scripts/uvs_diff.py "$corpus"
+check corpus-resolved "$python" scripts/resolved_diff.py "$corpus"
 
 for name in $want; do
     [[ "$known" == *" $name "* ]] || failed+=("no-such-check:$name")

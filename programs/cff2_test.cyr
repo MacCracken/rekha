@@ -1087,8 +1087,8 @@ fn t_audit126(): i64 {
         sd_alloc_set(&taker);
         check(rekha_var_set_axis(g_f, 0, 900 * 65536), 1);
         sd_alloc_set(0);
-        # 56 bytes, for the three other stores' (absent) scalars and the counts, and the CFF2 store's 4,096 or more
-        if (k < 2) { check(g_took, 56 + 32768); } else { check(g_took, 56 + o_regs * 8); }
+        # 72 bytes, for the four other stores' (absent) scalars and the counts, and the CFF2 store's 4,096 or more
+        if (k < 2) { check(g_took, 72 + 32768); } else { check(g_took, 72 + o_regs * 8); }
         check(load(0), 2);
         pt(0, 103, 207, 1);
         k = k + 1;

@@ -1,5 +1,5 @@
 # programs/seed_fonts.cyr — the fonts mutate_test.cyr and cut_test.cyr feed rekha, BUILT HERE in code: an SFNT
-# writer that leaves a gap after every table, the table builders, the three SFNT seeds (seed_cff, seed_cff2,
+# writer that leaves a gap after every table, the table builders, the SFNT seeds (seed_cff, seed_cff2,
 # seed_tt) and the WOFF and WOFF2 writers over them. Not a test: include it after programs/hb_harness.cyr.
 
 var MT_TAG_HEAD = 0x68656164;
@@ -24,6 +24,9 @@ var MT_TAG_CVT  = 0x63767420;
 var MT_TAG_FPGM = 0x6670676D;
 var MT_TAG_PREP = 0x70726570;
 var MT_TAG_GPOS = 0x47504F53;
+var MT_TAG_GDEF = 0x47444546;
+var MT_TAG_VHEA = 0x76686561;
+var MT_TAG_VMTX = 0x766D7478;
 
 # ================================================================
 # An SFNT writer: table bodies are staged in g_sb, each between mt_begin and mt_end; mt_write lays
@@ -390,16 +393,18 @@ fn tb_ivs(nitems): i64 {
 }
 
 # HVAR over the store; with `map`, an explicit advance map (format 0, one-byte entries, four inner
-# bits) sending gid g to row g, so the DeltaSetIndexMap reader is under mutation too
+# bits) sending gid g to row g, so the DeltaSetIndexMap reader is under mutation too, and an rsb map alike (1.3.0)
 fn tb_hvar(ng, map): i64 {
     mt_begin(MT_TAG_HVAR);
     var so = 20;
-    if (map != 0) { so = 24 + ng; }
-    hw16(1); w16(0); hw32(so); hw32(20 * map); hw32(0); hw32(0);
-    if (map != 0) {
+    if (map != 0) { so = 28 + 2 * ng; }
+    hw16(1); w16(0); hw32(so); hw32(20 * map); hw32(0); hw32((24 + ng) * map);
+    var maps = 0;
+    while (maps < 2 * map) {
         hw8(0); hw8(0x03); hw16(ng);
         var g = 0;
         while (g < ng) { hw8(g); g = g + 1; }
+        maps = maps + 1;
     }
     tb_ivs(ng);
     return mt_end();
@@ -784,6 +789,7 @@ var g_ins = 0;
 
 # ── seed 3: the TrueType variable face ──────────────────────────
 var MT_TT_NG = 6;
+var g_phantom = 0;                     # 1: no HVAR, and vmtx with no VVAR: the advances are gvar's (1.3.0)
 
 fn seed_tt(dst): i64 {
     mt_reset();
@@ -796,7 +802,7 @@ fn seed_tt(dst): i64 {
     tb_os2();
     tb_fvar();
     tb_avar();
-    tb_hvar(ng, 1);
+    if (g_phantom == 0) { tb_hvar(ng, 1); } else { tb_vert(ng); }
     tb_mvar();
     mt_begin(MT_TAG_CVT); w16(0); w16(100); mt_end();
     mt_begin(MT_TAG_FPGM); w8(0xB0); w8(0); w8(0x2C); w8(0x18); w8(0x2D); mt_end();
@@ -825,7 +831,7 @@ fn seed_tt(dst): i64 {
     hw16(0x0000); hw16(2); w8(2); w8(0);                 # [2] point-matched: its 0 onto point 2
     store64(&lo + 40, g_sbn - g0);                     # 4: point matching
     hw16(0xFFFF); w16(0); w16(0); w16(400); w16(300);
-    hw16(0x0082); hw16(2); w8(10); w8(20);
+    hw16(0x0282); hw16(2); w8(10); w8(20);               # [2] lends its metrics
     w16(0x2CCD); w16(0x1333); w16(0xED00); w16(0x2CCD);   # 2x2: 0.7 0.3 -0.3 0.7
     store64(&lo + 48, g_sbn - g0);                     # 5: a two-by-two
     mt_end();
@@ -838,12 +844,36 @@ fn seed_tt(dst): i64 {
     mt_end();
     tb_gvar(ng);
     tb_gpos();
+    tb_gdef();
     return mt_write(dst, 0x00010000);
 }
 
+# vhea and vmtx: gid i is 1000 + 10 i high, every one a long metric
+fn tb_vert(ng): i64 {
+    mt_begin(MT_TAG_VHEA);
+    w32(0x00010000); w16(500); w16(0 - 500); wn(26); hw16(ng);
+    mt_end();
+    mt_begin(MT_TAG_VMTX);
+    var i = 0;
+    while (i < ng) {
+        w16(1000 + i * 10);
+        w16(i);
+        i = i + 1;
+    }
+    return mt_end();
+}
+
+# GDEF 1.3 with nothing but the store the kerns of tb_gpos name rows of (1.3.0)
+fn tb_gdef(): i64 {
+    mt_begin(MT_TAG_GDEF);
+    hw16(1); hw16(3); wn(10); hw32(18);
+    tb_ivs(3);
+    return mt_end();
+}
+
 # gvar: one shared tuple (peak +1). gid 1 shares "all points" between a shared-tuple tuple and a
-# private {0, 2} tuple at -1; gid 2 one intermediate private tuple; gid 3 deltas on its components
-# through a private "all"; gid 5 shared points {0}; gids 0 and 4 do not vary. Long offsets.
+# private {0, 2} tuple at -1; gid 2 one intermediate private tuple; gid 3 deltas on its components and its right and
+# bottom phantoms through a private "all"; gid 5 shared points {0}; gids 0 and 4 do not vary. Long offsets.
 fn tb_gvar(ng): i64 {
     var g = mt_begin(MT_TAG_GVAR);
     var sh = 20 + (ng + 1) * 4;
@@ -873,10 +903,10 @@ fn tb_gvar(ng): i64 {
             w8(1); w8(15); w8(15);
         } elif (gid == 3) {
             hw16(1); hw16(4 + 4);
-            hw16(9); hw16(0x2000);
+            hw16(15); hw16(0x2000);
             w8(0);                                     # private: all six (2 components + 4)
-            w8(5); w8(5); w8(30); w8(0); w8(0); w8(0); w8(0);
-            w8(0x85);
+            w8(5); w8(5); w8(30); w8(0); w8(25); w8(0); w8(0);
+            w8(5); w8(0); w8(0); w8(0); w8(0); w8(0); w8(0xF4);
         } elif (gid == 5) {
             hw16(0x8001); hw16(4 + 4);
             hw16(3); hw16(0);
@@ -890,7 +920,7 @@ fn tb_gvar(ng): i64 {
     return mt_end();
 }
 
-# GPOS: a `kern` feature, one PairPos format 1 lookup: (1, 2) -40, (1, 3) +25
+# GPOS: a `kern` feature, one PairPos format 1 lookup: (1, 2) -40, (1, 3) +25, and rows 0 and 1 of GDEF's store
 fn tb_gpos(): i64 {
     var g = mt_begin(MT_TAG_GPOS);
     hw16(1); hw16(0); hw16(10); hw16(12); hw16(26);
@@ -899,8 +929,9 @@ fn tb_gpos(): i64 {
     hw16(0); hw16(1); hw16(0);                            # its Feature: lookup 0
     hw16(1); hw16(4);                                    # LookupList at 26: one, at +4
     hw16(2); hw16(0); hw16(1); hw16(8);                    # Lookup: PairPos, one subtable at +8
-    hw16(1); hw16(20); hw16(4); hw16(0); hw16(1); hw16(12);  # format 1, coverage at +20, xAdvance
-    hw16(2); hw16(2); hw16(0 - 40); hw16(3); hw16(25);      # PairSet for gid 1
+    hw16(1); hw16(38); hw16(0x44); hw16(0); hw16(1); hw16(12);  # format 1, coverage at +38, xAdvance and its device
+    hw16(2); hw16(2); hw16(0 - 40); hw16(14); hw16(3); hw16(25); hw16(20);      # PairSet for gid 1
+    hw16(0); hw16(0); hw16(0x8000); hw16(0); hw16(1); hw16(0x8000);
     hw16(1); hw16(1); hw16(1);                            # Coverage: { 1 }
     return mt_end();
 }

@@ -721,8 +721,9 @@ fn t_alloc(buf): i64 {
     # 688 -> 816 in 0.8.0 for cvt / fpgm / prep / gasp, the six `maxp` 1.0 limits the bytecode
     # interpreter is sized by, and the lazily built interpreter itself,
     # 816 -> 832 in 0.8.1 for the glyph zone's point and contour capacity,
-    # 832 -> 848 in 1.2.0 for the cmap's variation sequences and their record count.
-    check(REKHA_FONT_SIZE, 848);
+    # 832 -> 848 in 1.2.0 for the cmap's variation sequences and their record count,
+    # 848 -> 864 in 1.3.0 for GDEF's variation store and that table's end.
+    check(REKHA_FONT_SIZE, 864);
     g_mark = alloc_used();
     var f = rekha_font_open(buf, FONT_LEN);
     check(no_alloc(), REKHA_FONT_SIZE);
@@ -757,6 +758,11 @@ fn t_alloc(buf): i64 {
     check(rekha_line_gap(f), 90);
     check(no_alloc(), 0);
     check(rekha_advance_width(f, 3), 750);
+    check(no_alloc(), 0);
+    check(rekha_advance_width_resolved(f, 3), 750);     # 1.3.0: the metrics walk decodes no point
+    check(no_alloc(), 0);
+    rekha_right_side_bearing(f, 3);                     # at the default instance: hmtx and the glyph's header
+    check(rekha_font_error(f), REKHA_OK);
     check(no_alloc(), 0);
     check(rekha_glyph_advance_px(f, 1, 16), 4);
     check(no_alloc(), 0);

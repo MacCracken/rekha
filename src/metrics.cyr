@@ -1,0 +1,262 @@
+# metrics.cyr — a glyph's advances and right side bearing as the glyph is DRAWN (1.3.0).
+#
+# ⛔ `hmtx` IS NOT ALWAYS WHERE A GLYPH'S ADVANCE IS. rekha_advance_width reads it in 47 ns and stays that
+# reader; in two cases the loaded glyph carries another one, and the glyph's own records say so:
+#
+#   - a COMPOSITE with a USE_MY_METRICS component (0x0200) takes that component's four phantom points, so its
+#     advance and origin are the component's — the last such component's, and if that one is a composite too,
+#     whatever it took in turn. MEASURED (1.3.0): 25,836 glyphs on 334 of 1,760 installed glyf faces have an
+#     `hmtx` advance of their own that is another number.
+#   - a VARIABLE face with no HVAR (or, down the page, no VVAR) keeps its advances' variation in `gvar`, as
+#     deltas for the phantom points. There rekha_advance_width answers the DEFAULT instance's.
+#
+# ⭐ WHAT "AS DRAWN" IS: the advance FreeType's loaded glyph carries (FT_Load_Glyph, unhinted, unscaled) and
+# rekha_load_glyph's outline is placed for. ⚠ It is NOT always what a text layout adds to its pen: HarfBuzz and
+# FT_Get_Advance take a composite's OWN `hmtx` / HVAR advance, and that is rekha_advance_width. The specification
+# has it both ways: `glyf` says the flag makes the two equal "for hinted and unhinted glyphs", `gvar` that a
+# composite's `hmtx` and HVAR data are used in the usual manner whatever its phantom points say. On a varied face
+# without HVAR all of them read the phantoms, through USE_MY_METRICS.
+#
+# What it costs: the glyph's header and component records, and in the second case one pass over its `gvar`
+# record. No point is decoded and no outline allocated, except by the bearing, which says when.
+
+# ================================================================
+# Whose metrics
+# ================================================================
+
+# What the metrics walk leaves, as i64 slots:
+var REKHA_MG_GID  = 0;      # the glyph whose phantom points stand: the one asked for, or a component's
+var REKHA_MG_NP   = 8;      # how many points come before its phantoms in `gvar`: points, or components
+var REKHA_MG_XMIN = 16;     # its header's xMin; 0 for a blank glyph
+var REKHA_MG_XMAX = 24;     # xMax in the header of the glyph ASKED FOR; 0 for a blank one
+var REKHA_MG_SIZE = 32;
+
+# 1 when the face's outlines are `glyf`'s. A CFF or CFF2 face, or one with no outlines, has neither composites nor
+# phantom points: `hmtx` and HVAR are all there is.
+fn rekha_glyf_face(font): i64 {
+    if (load64(font + 176) != 0) { return 0; }
+    if (load64(font + 64) == 0) { return 0; }
+    if (load64(font + 80) == 0) { return 0; }
+    return 1;
+}
+
+# Fill `mg` for glyph `gid` of a glyf face: down the USE_MY_METRICS components to the glyph whose phantom points
+# the load ends up with. 1, or 0 with the code rekha_load_glyph gives for the same fault. The other components
+# are not looked at, so a glyph refused for one of them still has its metrics.
+# ⛔ rekha_load_glyph's limits hold here too: REKHA_COMPOSITE_MAXDEPTH levels, fewer than REKHA_GLYPH_MAXLOADS
+# components in each, no glyph inside itself. NP is counted only when `count` is set: a simple glyph's point
+# count needs its header walked past the instructions.
+fn rekha_metrics_glyph(font, gid, count, mg): i64 {
+    var buf = load64(font);
+    var path: i64[6];                                    # REKHA_COMPOSITE_MAXDEPTH + 1
+    memset(mg, 0, REKHA_MG_SIZE);
+    var g = gid;
+    var depth = 0;
+    while (depth <= REKHA_COMPOSITE_MAXDEPTH) {
+        var d = 0;
+        while (d < depth) {
+            if (load64(&path + d * 8) == g) { return rekha_fail(font, REKHA_ERR_OOM, "glyph load cap"); }
+            d = d + 1;
+        }
+        store64(&path + depth * 8, g);
+        store64(mg + REKHA_MG_GID, g);
+        store64(mg + REKHA_MG_XMIN, 0);
+        var span: i64[2];
+        if (rekha_glyf_span(font, g, &span) == 0) {
+            if (load64(font + 672) != REKHA_OK) { return 0; }
+            return 1;                                    # blank: its box is 0
+        }
+        var start = load64(&span);
+        var end = start + load64(&span + 8);
+        if (start + 10 > end) { return rekha_fail(font, REKHA_ERR_TRUNCATED, "glyf header"); }
+        var nc = rekha_rd_i16(buf, start);
+        if (nc == 0) { return 1; }
+        store64(mg + REKHA_MG_XMIN, rekha_rd_i16(buf, start + 2));
+        if (depth == 0) { store64(mg + REKHA_MG_XMAX, rekha_rd_i16(buf, start + 6)); }
+        if (nc > 0) {
+            if (count == 0) { return 1; }
+            var h: i64[6];
+            if (rekha_glyf_simple_hdr(font, start, end, nc, &h) == 0) { return 0; }
+            store64(mg + REKHA_MG_NP, load64(&h));
+            return 1;
+        }
+        var rec: i64[8];
+        var lent = 0 - 1;
+        var n = 0;
+        var p = start + 10;
+        var more = 1;
+        while (more != 0) {
+            p = rekha_comp_record(buf, p, end, &rec);
+            if (p == 0) { return rekha_fail(font, REKHA_ERR_TRUNCATED, "component"); }
+            n = n + 1;
+            if (n >= REKHA_GLYPH_MAXLOADS) { return rekha_fail(font, REKHA_ERR_OOM, "glyph load cap"); }
+            if ((load64(&rec) & 0x200) != 0) { lent = load64(&rec + 8); }      # the last one wins
+            more = load64(&rec) & 32;                    # MORE_COMPONENTS
+        }
+        if (lent < 0) {
+            store64(mg + REKHA_MG_NP, n);
+            return 1;
+        }
+        g = lent;
+        depth = depth + 1;
+    }
+    return rekha_fail(font, REKHA_ERR_OOM, "glyph load cap");
+}
+
+# How far the instance moves one phantom point away from another, `b` from `a` (0 left, 1 right on the x axis; 2
+# top, 3 bottom on the y axis), for the glyph rekha_metrics_glyph named: `out`, in design units. The two deltas
+# are subtracted in 16.16 and rounded once, half up, as HarfBuzz and fontTools do it. 1, or 0 with the code set.
+fn rekha_phantom_span(font, mg, a, b, out): i64 {
+    store64(out, 0);
+    var np = load64(mg + REKHA_MG_NP);
+    rekha_gvar_budget_reset(font);
+    var r = rekha_gvar_apply_n(font, load64(mg + REKHA_MG_GID), 0, 0, np, 0, 0, 0);
+    if (r == 0 - 1) { return rekha_fail(font, REKHA_ERR_OOM, "gvar scratch"); }
+    if (r < 0) { return 0; }                             # named already: the budget, or the record
+    if (r == 0) { return 1; }                            # this glyph does not vary
+    # the sum the call left in the scratch: x at 49, y at 57 (src/gvar.cyr)
+    var acc = load64(font + 344) + REKHA_GVAR_SCRATCH * 49;
+    if (a > 1) { acc = acc + REKHA_GVAR_SCRATCH * 8; }
+    var d = sd_asr(load64(acc + (np + b) * 8) - load64(acc + (np + a) * 8) + 32768, 16);
+    # ⛔ HVAR's rule for how far a metric may move (src/hvar.cyr): a tuple may name one point 4,100 times and its
+    # deltas add up, so a 13 KB font of one tuple asked for an advance of 134,345,200
+    if (d > REKHA_VAR_MAXDELTA || d < 0 - REKHA_VAR_MAXDELTA) { return rekha_fail(font, REKHA_ERR_BAD_GLYF, "gvar"); }
+    store64(out, d);
+    return 1;
+}
+
+# ================================================================
+# The advances
+# ================================================================
+
+# @public — the advance width of glyph `gid` AS IT IS DRAWN, in font design units, at the current axis setting:
+# rekha_advance_width's answer for the glyph whose metrics it takes (USE_MY_METRICS), moved by `gvar`'s phantom
+# points on a varied face with no HVAR. The two readers agree everywhere else, and always on a CFF or CFF2 face.
+# ⛔ 0 IS "UNKNOWN" WITH A CODE and a zero width without one, as there. It refuses what rekha_advance_width
+# refuses, a `gid` that is not a glyph (OTHER "glyph id"), and a glyph whose metrics cannot be followed, with
+# rekha_load_glyph's code: a truncated record, a cycle, a malformed `gvar` record (a blank glyph's too, which that
+# call does not read) or one that moves the advance past HVAR's limit (REKHA_VAR_MAXDELTA). Never below 0.
+# Allocates nothing, but on a varied face without HVAR the glyph-variation scratch, once per handle.
+public fn rekha_advance_width_resolved(font, gid): i64 {
+    if (font == 0) { return 0; }
+    rekha_font_error_clear(font);
+    if (gid < 0 || gid >= load64(font + 56)) { return rekha_fail(font, REKHA_ERR_OTHER, "glyph id"); }
+    if (rekha_glyf_face(font) == 0) { return rekha_advance_width(font, gid); }
+    var phantoms = rekha_phantoms_vary(font, 416);
+    var mg: i64[4];
+    if (rekha_metrics_glyph(font, gid, phantoms, &mg) == 0) { return 0; }
+    var w = rekha_advance_width(font, load64(&mg + REKHA_MG_GID));
+    if (phantoms == 0 || load64(font + 672) != REKHA_OK) { return w; }
+    var d: i64[1];
+    if (rekha_phantom_span(font, &mg, 0, 1, &d) == 0) { return 0; }
+    w = w + load64(&d);
+    if (w < 0) { return 0; }
+    return w;
+}
+
+# 1 when an advance varies through the phantom points: an axis is off its default, there is a `gvar`, and the
+# table at font + `slot` (+416 HVAR, +656 VVAR) that would otherwise say so is not there. FreeType's rule.
+fn rekha_phantoms_vary(font, slot): i64 {
+    if (rekha_var_live(font) == 0) { return 0; }
+    if (load64(font + 336) == 0) { return 0; }
+    if (load64(font + slot) != 0) { return 0; }
+    return 1;
+}
+
+# @public — the advance HEIGHT of glyph `gid` as it is drawn, in font design units: the vertical twin of
+# rekha_advance_width_resolved, over `vmtx`, VVAR and the top and bottom phantom points.
+# ⛔ Unlike rekha_advance_height it says why it answers 0: NO_TABLE "vhea" or "vmtx" for a face without vertical
+# metrics, TRUNCATED "vmtx" for a record that is not there, and the codes above.
+public fn rekha_advance_height_resolved(font, gid): i64 {
+    if (font == 0) { return 0; }
+    rekha_font_error_clear(font);
+    if (gid < 0 || gid >= load64(font + 56)) { return rekha_fail(font, REKHA_ERR_OTHER, "glyph id"); }
+    var nvm = load64(font + 616);
+    if (nvm <= 0) { return rekha_fail(font, REKHA_ERR_NO_TABLE, "vhea"); }
+    if (load64(font + 624) == 0) { return rekha_fail(font, REKHA_ERR_NO_TABLE, "vmtx"); }
+    var g = gid;
+    var phantoms = 0;
+    var mg: i64[4];
+    if (rekha_glyf_face(font) != 0) {
+        phantoms = rekha_phantoms_vary(font, 656);
+        if (rekha_metrics_glyph(font, gid, phantoms, &mg) == 0) { return 0; }
+        g = load64(&mg + REKHA_MG_GID);
+    }
+    var idx = g;
+    if (idx >= nvm) { idx = nvm - 1; }
+    if ((idx + 1) * 4 > load64(font + 632)) { return rekha_fail(font, REKHA_ERR_TRUNCATED, "vmtx"); }
+    var h = rekha_advance_height(font, g);
+    if (phantoms == 0) { return h; }
+    var d: i64[1];
+    if (rekha_phantom_span(font, &mg, 3, 2, &d) == 0) { return 0; }      # the bottom point lies below the top one
+    h = h + load64(&d);
+    if (h < 0) { return 0; }
+    return h;
+}
+
+# ================================================================
+# The right side bearing
+# ================================================================
+
+# @public — the right side bearing of glyph `gid`, in font design units: what is left of its advance past the
+# right edge of the glyph, both AS DRAWN (above). Negative when the glyph reaches past its advance.
+# No table stores one. It comes from whichever source has it:
+#   - AT THE DEFAULT INSTANCE of a glyf face, from the metrics and the glyph's header: advance - (lsb + xMax -
+#     xMin), the spec's formula, with the advance and origin of the USE_MY_METRICS component if there is one.
+#   - AT AN INSTANCE of one whose HVAR has a right-side-bearing map, from the same numbers plus that map's delta.
+#     A map that cannot be read, or that names a row its store has not, counts as none.
+#   - OTHERWISE from the glyph: rekha_advance_width_resolved less the greatest x of the outline rekha_load_glyph
+#     draws, control points included, as FreeType's box includes them. ⚠ This ALLOCATES that outline. It is every
+#     instance of a face without the map (no installed face has one) and every CFF or CFF2 glyph.
+# ⚠ The header's box is the font's own statement and HarfBuzz's source for the same edge. MEASURED (1.3.0): on
+# 1,768 of 1,774 faces, 1,760 of them installed, it gives the outline's own bearing to a unit; on the other six, 187
+# glyphs are up to 391 off.
+# A blank glyph has no edge: on a glyf face it answers its advance less its bearing in `hmtx`, which is where the
+# loader puts its origin; on a CFF one its whole advance.
+# ⛔ 0 IS A LEGAL ANSWER, REKHA_OK then. It refuses what the advance refuses, and what rekha_load_glyph refuses
+# where it loads (0 with OOM when that allocation was refused).
+public fn rekha_right_side_bearing(font, gid): i64 {
+    if (font == 0) { return 0; }
+    rekha_font_error_clear(font);
+    if (gid < 0 || gid >= load64(font + 56)) { return rekha_fail(font, REKHA_ERR_OTHER, "glyph id"); }
+    var live = rekha_var_live(font);
+    var glyf = rekha_glyf_face(font);
+    var stated: i64[1];                                  # whether HVAR's map says anything of this glyph
+    store64(&stated, 0);
+    var moved = rekha_row_delta(font, REKHA_IVS_HVAR, gid, 16, &stated);
+    var lsb = 0;                                         # a CFF outline is drawn from its own x = 0
+    if (glyf != 0) {
+        var mg: i64[4];
+        if (rekha_metrics_glyph(font, gid, 0, &mg) == 0) { return 0; }
+        var g = load64(&mg + REKHA_MG_GID);
+        if (live == 0 || load64(&stated) != 0) {
+            rekha_advance_width(font, g);                # its refusals; the number wanted is the unvaried one
+            if (load64(font + 672) != REKHA_OK) { return 0; }
+            var right = load64(&mg + REKHA_MG_XMIN) - rekha_lsb_raw(font, g) + rekha_advance_raw(font, g);
+            return right - load64(&mg + REKHA_MG_XMAX) + moved;
+        }
+        if (load64(font + 112) != 0) { lsb = rekha_lsb_raw(font, g); }
+    }
+    var w = rekha_advance_width_resolved(font, gid);
+    if (load64(font + 672) != REKHA_OK) { return 0; }
+    var o = rekha_load_glyph(font, gid);
+    if (load64(font + 672) != REKHA_OK) { return 0; }
+    var np = rekha_outline_n_points(o);
+    if (np < 1) { return w - lsb; }
+    var xs = rekha_outline_xs(o);
+    var edge = load64(xs);
+    var i = 1;
+    while (i < np) {
+        if (load64(xs + i * 8) > edge) { edge = load64(xs + i * 8); }
+        i = i + 1;
+    }
+    return w - edge;
+}
+
+# The advance as `hmtx` stores it, no HVAR delta: rekha_lsb_raw's twin. The caller has had rekha_advance_width
+# accept the glyph.
+fn rekha_advance_raw(font, gid): i64 {
+    var idx = load64(font + 104) - 1;
+    if (gid < idx) { idx = gid; }
+    return rekha_rd_u16(load64(font), load64(font + 112) + idx * 4);
+}

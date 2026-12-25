@@ -5,6 +5,97 @@ All notable changes to rekha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-24 — metrics as drawn, and kerning along the axes
+
+Four new calls beside the frozen ones: a glyph's advances and right side bearing as it is drawn, and a variable font's
+kerning at the current axis setting. **Nothing an existing call answers moves**, over 2,184 faces and 314 web
+fonts. 179 → **183** public functions, the same 72 constants, one of them with a new value: `REKHA_FONT_SIZE` is 864,
+from 848. A consumer that sized a handle by the number instead of the name must change it.
+
+### Added
+
+- **`rekha_advance_width_resolved(font, gid)`** and **`rekha_advance_height_resolved(font, gid)`**: the advance the
+  glyph `rekha_load_glyph` draws carries, as FreeType's loaded glyph has it. It is not always the `hmtx` number
+  `rekha_advance_width` reads:
+  - a composite may take a component's metrics (`USE_MY_METRICS`). 25,836 glyphs on 334 of the 1,760 installed `glyf`
+    faces do so and have an `hmtx` advance of their own that is another number;
+  - a variable font without HVAR (or VVAR) keeps its advances' variation in `gvar`, where only this call reads it.
+
+  ⚠ To add up a line as a text layout does, `rekha_advance_width` stays the call: HarfBuzz and `FT_Get_Advance` take a
+  composite's own `hmtx` advance.
+- **`rekha_right_side_bearing(font, gid)`**: what is left of that advance past the glyph's right edge. HVAR's
+  right-side-bearing map is applied, which rekha read past before. ⚠ On a CFF face, and at an instance of a font
+  without the map, it loads the outline and allocates it; elsewhere it allocates nothing.
+- **`rekha_kern_pair_varied(font, l, r)`**: the kerning at the current axis setting, through the variation store in the
+  font's GDEF table. `rekha_kern_pair` answers the default instance's, as documented since 0.9.0: 'AV' in AdwaitaSans is
+  -140 of 2,048 units at weight 400, and -180 at 900.
+- The three metrics calls clear the error slot and say why they answer 0; `rekha_advance_height` does neither.
+
+GDEF's store is held to the rules HVAR's is, and dropped whole when it fails one: the kerning is then the default's. So
+is a pair's that would add up more than 32,768 region deltas over its lookups; the largest row measured has 7.
+
+### Measured
+
+By the new `scripts/resolved_diff.py`, against FreeType 2.14.3, HarfBuzz 15.0.0 and fontTools 4.69.1:
+
+| fonts | | places | glyphs | pairs | mismatched |
+|---|---:|---:|---:|---:|---:|
+| built for it: borrowed metrics, `gvar`, HVAR, VVAR | 400 | 1,600 | 22,852 | | **0** |
+| built for it: GPOS over a GDEF store | 300 | 1,200 | | 634,800 | **0** |
+| those with bytes of the store, or of a kern's row, changed | 1,500 | | | 144,000 | **0** |
+| the pinned corpus | 23 | 62 | 101,062 | 57,600 | **0** |
+| a sample of the installed ones | 112 | 136 | 1,776,168 | 43,200 | **0** |
+
+⚠ What it counts and does not call a mismatch:
+
+- **FreeType rounds an advance's two ends apart**, rekha the difference once, as HarfBuzz and fontTools do. 651 of the
+  13,195 advances the built fonts keep in `gvar` are a unit apart for it, and none of the 12,637 of the pinned ones.
+- A kern whose delta is within 1/512 of a half may round either way: 68 of the installed sample's pairs and 9 of the
+  built fonts' are a unit from fontTools for it, and none of the pinned ones.
+- An advance the axes take below 0 is 0 here; FreeType's 16 bits wrap it.
+- On a broken store 470 pairs are not HarfBuzz's, under five causes the script names. In 2 and 167 the specification is
+  on rekha's side (a region whose peaks are out of order, a newer minor version); in 215 rekha drops the store and
+  HarfBuzz reads on; in 49 it is the other way round; in 37 rekha refuses a delta past 1,048,576 units.
+- HarfBuzz 15.0.0 has two faults on fonts without HVAR, both gone from 15.2.0's source. 111 advances of the built fonts
+  meet one; FreeType and fontTools decide those.
+
+A right side bearing at the default instance trusts the glyph header's box, as HarfBuzz does. Over 34,413,523 glyphs of
+1,774 `glyf` faces it is the drawn outline's own to a unit, but for 187 glyphs on six of them, up to 391 units off.
+
+No installed or pinned font has an HVAR side-bearing map: that rests on the built ones. None varies without HVAR either:
+that rests on the built ones and on five real ones with their HVAR taken out.
+
+What a call costs, in instructions over the first 2,000 glyphs of DejaVu Sans: `rekha_advance_width` 214, the resolved
+width 1,666, the bearing 1,972, `rekha_kern_pair` 2,368, the varied one 2,352; loading a glyph takes 10,595. Of the
+frozen calls, a GPOS kern takes 19 % less than in 1.2.6 on DejaVu Sans, 9 % less on AdwaitaSans and the same on
+Nunito: a subtable that has not the pair's first glyph is left sooner. A varied `glyf` outline takes 1.3 % more.
+
+A handle takes 16 bytes more, and setting an axis 16 bytes and 8 for each region of GDEF's store.
+
+### Not applied
+
+Hinting Device tables behind a kern, and GPOS FeatureVariations: both are recorded in
+[the roadmap](docs/development/roadmap.md), the second with a slot. There is no pixel form of the new calls.
+
+### Tests and gates
+
+- `programs/resolved_test.cyr` (1,496 checks): whose metrics, every refusal, the phantom points, HVAR's maps good and
+  bad, the kerning, what each call allocates, and a guard page behind GDEF, GPOS, HVAR and VVAR cut at every length.
+- **53 faults planted in the new and changed code, one at a time: a suite catches every one**, eight of them only once a
+  check had been added for it.
+- `mutate_test` and `cut_test` have a new seed, a variable face with `vmtx` and no HVAR, and their older one gains a
+  GDEF store, kerns that name its rows, an rsb map and a borrowed metric. The shared sweep asks the new calls of every
+  glyph.
+- The comparison is two checks of `scripts/ci-differentials.sh`, `resolved` and `corpus-resolved`, held to exact totals.
+- **Two independent reviews of the new code** found three defects before release, each fixed with a test: a 13 KB font
+  could ask for an advance of 134,345,200 units, which is refused now, at the limit HVAR's deltas have; an rsb map that
+  names a row its store has not gave the default instance's bearing, which is measured from the outline now; and a 296
+  KB font took 39 ms for one varied pair, now 0.6. They also found what the suites and the comparison would have missed:
+  rows of 32-bit deltas, a GDEF that ends before the file does, a CFF bearing one unit over. A third review, of those
+  repairs, found none of them wrong: 21,600 more fonts, built and broken, answer the older calls as 1.2.6 did.
+- Over 31,000 broken copies of real fonts, each ending at an unmapped page, ask the new calls with the old: no read past
+  a font's end. The suites take 6,151 of the library's 6,294 branches, all 120 of `src/metrics.cyr` among them.
+
 ## [1.2.6] - 2026-12-24 — the second P(-1) audit
 
 The whole library was audited before 1.3.0 builds on it. Nine reviews made 60 separate findings, 4 of them HIGH; three

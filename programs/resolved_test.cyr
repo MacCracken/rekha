@@ -1,0 +1,1007 @@
+# programs/resolved_test.cyr — RUN test for the metrics of a glyph as it is drawn (src/metrics.cyr) and for kerning
+# that follows the axes (src/kern.cyr, src/gpos.cyr): 1.3.0.
+#
+# ⭐ THE FONT IS BUILT HERE, its tables written as the hex they are: 21 glyphs, simple, blank, composite, broken and
+# nested; one axis, wght 100 / 400 / 900; gvar with phantom deltas; and by option HVAR, VVAR, GDEF, GPOS and a legacy
+# `kern`. ⛔ EVERY EXPECTED NUMBER IS WORKED OUT BY HAND beside its check. scripts/resolved_diff.py holds the same
+# four calls to FreeType, HarfBuzz and fontTools; what this suite adds is the codes, the refusals and the allocations,
+# which no other library has.
+#
+# Exit code = failed checks; each failure prints its number, group, got and want.
+
+include "programs/prelude.cyr"
+include "lib/mmap.cyr"                 # mmap_anon / cyr_munmap, for the guard page
+
+var g_fails = 0;
+var g_n = 0;
+var g_group = "";
+
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    var m = "resolved_test: check failed at #";
+    syscall(1, 2, m, strlen(m));
+    fmt_int_fd(2, g_n);
+    syscall(1, 2, " (", 2);
+    syscall(1, 2, g_group, strlen(g_group));
+    syscall(1, 2, ") got ", 6);
+    fmt_int_fd(2, got);
+    syscall(1, 2, " want ", 6);
+    fmt_int_fd(2, want);
+    syscall(1, 2, "\n", 1);
+    return 1;
+}
+
+fn is(d, s): i64 {
+    if (d == 0) { return 0; }
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (load8(d + i) != load8(s + i)) { return 0; }
+        i = i + 1;
+    }
+    return load8(d + i) == 0;
+}
+
+# ── the font, table by table ────────────────────────────
+var FB = 0;
+var FB_CAP = 8192;
+var FB_BIG = 278528;     # what is allocated: gdef_wide's font takes up to 264 KB
+var NG = 21;
+var DIR = 304;                                          # 12 + 16 directory entries
+
+var g_at = 0;                                           # where the next byte goes
+var g_ntab = 0;
+var g_tab = 0;                                          # where the table being written starts
+var g_glyf = 0;
+
+fn pu16(off, v): i64 {
+    store8(FB + off, (v >> 8) & 255);
+    store8(FB + off + 1, v & 255);
+    return 0;
+}
+
+fn pu32(off, v): i64 {
+    pu16(off, (v >> 16) & 65535);
+    pu16(off + 2, v & 65535);
+    return 0;
+}
+
+fn w16(v): i64 {
+    pu16(g_at, v & 65535);
+    g_at = g_at + 2;
+    return 0;
+}
+
+fn w32(v): i64 {
+    pu32(g_at, v);
+    g_at = g_at + 4;
+    return 0;
+}
+
+# The bytes `s` spells in hex, spaces aside.
+fn hex(s): i64 {
+    var i = 0;
+    var half = 0;
+    var v = 0;
+    while (load8(s + i) != 0) {
+        var ch = load8(s + i);
+        if (ch != 32) {
+            ch = ch - 48;
+            if (ch > 9) { ch = ch - 7; }
+            v = v * 16 + ch;
+            if (half != 0) {
+                store8(FB + g_at, v);
+                g_at = g_at + 1;
+                v = 0;
+            }
+            half = 1 - half;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tab_end(): i64 {
+    if (g_ntab > 0) { pu32(12 + (g_ntab - 1) * 16 + 12, g_at - g_tab); }
+    g_at = (g_at + 3) & (0 - 4);
+    return 0;
+}
+
+fn tab(tag): i64 {
+    tab_end();
+    g_tab = g_at;
+    pu32(12 + g_ntab * 16, tag);
+    pu32(12 + g_ntab * 16 + 8, g_at);
+    g_ntab = g_ntab + 1;
+    return 0;
+}
+
+# ── build options ────────────────────────────────
+var o_axis = 1;         # fvar
+var o_gvar = 1;         # 2: glyph 1's record says its deltas are longer than it is · 3 and 4: glyph 18's names its
+# right phantom point 33 and 32 times over, 32767 each
+var o_hvar = 0;         # 1: an advance map and an rsb map · 2: no rsb map · 3: an rsb map with a reserved bit
+# 4: one of a subtable the store has not · 5: of a row it has not · 6: of row 0xFFFF, 0xFFFF: does not vary
+var o_vvar = 0;
+var o_vert = 1;         # 0: no vhea, no vmtx · 1: both · 2: no vmtx · 3: a vmtx of 3 records · 4: of 2 1/2
+var o_hmtx = 1;         # 0: no hmtx · 2: five advances, and bearings alone after them
+var o_kern = 0;         # 1: GPOS · 2: a legacy kern table · 3: a GPOS a byte shorter than its last device table
+var o_after = 0;        # 1: GDEF a byte short, and another table right after it
+var o_gdef = 0;         # 1: GDEF 1.3 with its store · 2: minor 2 · 3: major 2 · 4: 17 bytes · 5: a NULL store
+# 6: a store past the table · 7: a store over two axes · 8: minor 4 · 9, 10, 12: gdef_wide · 11: a row last
+# 13: gdef_as_store
+var o_dev = 0;          # what the first pair's device table is: 0 a VariationIndex, 1 of row (9, 0), 2 format 0x8001,
+# 3 a hinting Device; 4: its offset past the table
+
+fn opts(): i64 {
+    o_axis = 1;
+    o_gvar = 1;
+    o_hvar = 0;
+    o_vvar = 0;
+    o_vert = 1;
+    o_hmtx = 1;
+    o_kern = 0;
+    o_after = 0;
+    o_gdef = 0;
+    o_dev = 0;
+    return 0;
+}
+
+# A composite of `n` components, the first of glyph `a`, the rest of `b`; the last lends its metrics.
+fn many(n, a, b): i64 {
+    hex("FFFF 0032 0000 01C2 0064");
+    var i = 0;
+    while (i < n) {
+        var flags = 0x0003;
+        if (i < n - 1) { flags = 0x0023; } else { flags = 0x0203; }
+        w16(flags);
+        if (i == 0 && n > 1) { w16(a); } else { w16(b); }
+        w32(0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+var SQUARE = 0;
+
+fn glyph(g): i64 {
+    if (g == 0) {                                       # a triangle, x 10 to 110
+        return hex("0001 000A 0000 006E 0064 0002 0000 010101 000A 0064 FFCE 0000 0000 0064");
+    }
+    if (g == 1 || g == 18) { return hex(SQUARE); }       # x 50 to 450
+    if (g == 3) { return hex("FFFF 000A 0000 0226 0064  0023 0000 0000 0000  0203 0001 0064 0000"); }
+    if (g == 4) { return hex("FFFF 000A 0000 01C2 0064  0223 0001 0000 0000  0203 0000 0000 0000"); }
+    if (g == 5) { return hex("FFFF 000A 0000 0226 0064  0203 0003 0000 0000"); }
+    if (g == 6) { return hex("FFFF 000A 0000 01C2 0064  0023 0000 0000 0000  0003 0001 0000 0000"); }
+    if (g == 7) { return hex("FFFF 0000 0000 0000 0000  0203 0007 0000 0000"); }
+    if (g == 8) { return hex("FFFF 0000 0000 0000 0000  0203 0002 0000 0000"); }
+    if (g == 9) { return hex("FFFF 0000 0000 0000 0000  0203 0001 0000"); }
+    if (g == 10) { return hex("0001 0000 0000"); }
+    if (g == 11) { return hex("0000 0032 0000 01C2 0064"); }                    # no contours, and a box
+    if (g > 11 && g < 18) { return many(1, 0, g + 1); }                         # each of the next
+    if (g == 19) { return many(63, 2, 1); }                                     # 64 loads with the glyph itself
+    if (g == 20) { return many(64, 2, 1); }                                     # 65
+    return 0;                                           # 2: blank
+}
+
+# The deltas of glyph `g` at wght 900: one tuple, all points and the four phantoms (left, right, top, bottom).
+# ⚠ glyph 3's own right phantom, +500, is never the one that stands: glyph 1 lends it its four.
+fn deltas(g): i64 {
+    if (g == 0) { return hex("0001 0008 001F 2000  00 46 0000 0000 0000 0000 FDA8 0000 0000" +
+          "46 0000 0000 0000 0000 0000 0000 04B0"); }
+    if (g == 1) { return hex("0001 0008 0023 2000  00 47 0000 0014 001E 0000 000B 0032 0000 0000" +
+          "47 0000 0000 0000 0000 0000 0000 0007 FFEC"); }
+    if (g == 2) { return hex("0001 0008 000B 2000  00 43 0000 001E 0000 0000 83"); }
+    if (g == 3) { return hex("0001 0008 000F 2000  00 45 0000 0000 0000 01F4 0000 0000 85"); }
+    if (g == 6) { return hex("0001 0008 000F 2000  00 45 0000 0000 0000 0028 0000 0000 85"); }
+    if (g == 18 && o_gvar > 2) {                        # points: 5 and then 0 more, 0 more... ; words; no y
+        var n = 36 - o_gvar;
+        hex("0001 0008");
+        w16(4 + 3 * n);
+        w16(0x2000);
+        w16(n * 256 + n - 1);
+        hex("05");
+        var i = 1;
+        while (i < n) { hex("00"); i = i + 1; }
+        store8(FB + g_at, 0x40 + n - 1);
+        g_at = g_at + 1;
+        i = 0;
+        while (i < n) { hex("7FFF"); i = i + 1; }
+        store8(FB + g_at, 0x80 + n - 1);
+        g_at = g_at + 1;
+    }
+    return 0;
+}
+
+# An offset array of NG + 1 u32 at `arr` and what `write` puts in `g`'s place, one after the other.
+fn records(arr, base, gvar): i64 {
+    var g = 0;
+    while (g < NG) {
+        pu32(arr + g * 4, g_at - base);
+        if (gvar == 0) { glyph(g); } else { deltas(g); }
+        g_at = (g_at + 1) & (0 - 2);
+        g = g + 1;
+    }
+    pu32(arr + NG * 4, g_at - base);
+    return 0;
+}
+
+# An ItemVariationStore of one subtable, rows of one word each over the region that peaks at wght 900.
+fn store4(a, b, c, d): i64 {
+    hex("0001 0000001C 0001 0000000C  0004 0001 0001 0000");
+    w16(a); w16(b); w16(c); w16(d);
+    return hex("0001 0001 0000 4000 4000");
+}
+
+# HVAR and VVAR: glyph 0's advance does not move and every other's does, by 60. The rsb rows: glyph 0 -25, the rest +15.
+fn side(tag, hdr, rsb): i64 {
+    tab(tag);
+    hex("0001 0000");
+    var maps = hdr;
+    if (rsb == 6) { w32(maps + 14); } else { w32(maps + 12); }                  # the store, after the two maps
+    w32(maps);                                          # the advances: rows 0, 1, 1, 1...
+    w32(0);                                             # no lsb (tsb) map
+    if (rsb == 0 || rsb == 2) { w32(0); } else { w32(maps + 6); }
+    if (hdr == 24) { w32(0); }
+    hex("00 03 0002 00 01");
+    var map = "00 03 0002 02 03";
+    if (rsb == 3) { map = "00 43 0002 02 03"; }
+    if (rsb == 4) { map = "00 03 0002 92 93"; }
+    if (rsb == 5) { map = "00 03 0002 07 07"; }
+    if (rsb == 6) { map = "00 3F 0001 FFFFFFFF"; }
+    hex(map);
+    return store4(0, 60, 0 - 25, 15);
+}
+
+# Pad the table to `off`.
+fn at(off): i64 {
+    g_at = g_tab + off;
+    return 0;
+}
+
+# ⭐ LOOKUP 0, a format 1 PairPos of glyphs 1 and 2: XAdvance and its device (0x44), whose offset is from the PAIRSET.
+#     (1, 2) -40, row (0, 0) = +20 · (1, 3) -50, no device · (1, 5) 0, row (0, 2) = +1 · (2, 1) 7, row (0, 1) = -33
+#   LOOKUP 1, a format 2 PairPos of glyph 1: both placements, XAdvance and a device for each (0x77), from the SUBTABLE.
+#     (1, 2) -5, row (1, 0) = +10 at wght 900 and -30 at 100, its placements' devices row (0, 1)
+#     (1, 5) 0, row (0, 2) again · (1, any other) nothing
+fn gpos(): i64 {
+    tab(REKHA_TAG_GPOS);
+    hex("0001 0000 000A 001E 002E");
+    hex("0001 44464C54 0008  0004 0000  0000 FFFF 0001 0000");                  # 10: DFLT, feature 0
+    hex("0001 6B65726E 0008  0000 0002 0000 0001");                             # 30: kern, lookups 0 and 1
+    hex("0002 0006 000E  0002 0000 0001 001C  0002 0000 0001 0064");            # 46: the lookups at 52 and 60
+    at(80);
+    hex("0001 000E 0044 0000 0002 0016 0036  0001 0002 0001 0002");             # its PairSets at 22 and 54
+    var dev = "0014";
+    if (o_dev == 4) { dev = "7FFF"; }
+    hex("0003  0002 FFD8"); hex(dev); hex("0003 FFCE 0000  0005 0000 001A");
+    if (o_dev == 0 || o_dev == 4) { hex("0000 0000 8000"); }
+    if (o_dev == 1) { hex("0009 0000 8000"); }
+    if (o_dev == 2) { hex("0000 0000 8001"); }
+    if (o_dev == 3) { hex("000A 000B 0003"); }           # 10 and 11 ppem, a byte each: the 0000 that follows
+    hex("0000 0002 8000");
+    hex("0001  0001 0007 0008  0000 0001 8000");
+    at(160);
+    hex("0002 0034 0077 0000 003A 0040 0001 0003");
+    hex("0000 0000 0000 0000 0000 0000");                                       # classes 0, 1 and 2 of the second
+    hex("0009 0003 FFFB 004E 004E 0054  0000 0000 0000 0000 0000 005A");
+    hex("0001 0001 0001  0001 0001 0000  0001 0002 0004 0001 0000 0000 0002");
+    return hex("0000 0001 8000  0001 0000 8000  0000 0002 8000");
+}
+
+# gdef()'s store, its rows of 16,384 regions each, the second subtable's of `extra` more: past the first two regions
+# every delta is 0. With `gap`, that many bytes stand before the region list, and the first subtable is NULL.
+fn gdef_wide(extra, gap): i64 {
+    tab(REKHA_TAG_GDEF);
+    memset(FB + g_tab, 0, FB_BIG - g_tab);
+    hex("0001 0003 0000 0000 0000 0000 0000 00000012");
+    var first = 6 + 16384 * 2 + 3 * 16385;
+    var second = 6 + (16384 + extra) * 2 + 16385 + extra;
+    w16(1); w32(16 + first + second + gap); w16(2);
+    if (gap == 0) { w32(16); } else { w32(0); }
+    w32(16 + first);
+    var k = 0;
+    while (k < 2) {
+        var n = 16384 + k * extra;
+        w16(3 - k * 2); w16(1); w16(n);
+        var i = 0;
+        while (i < n) { w16(i); i = i + 1; }
+        if (k == 0) {
+            hex("0014"); g_at = g_at + n - 1;
+            hex("FFDF"); g_at = g_at + n - 1;
+            hex("0001"); g_at = g_at + n - 1;
+        } else {
+            hex("000A E2"); g_at = g_at + n - 2;
+        }
+        k = k + 1;
+    }
+    g_at = g_at + gap;
+    w16(1); w16(16385);
+    hex("0000 4000 4000  C000 C000 0000");
+    g_at = g_at + 16383 * 6;
+    return 0;
+}
+
+# A GDEF with no store, whose own header reads as one: format 1, one subtable, at 32, and its regions 196,608 bytes in.
+fn gdef_as_store(): i64 {
+    tab(REKHA_TAG_GDEF);
+    memset(FB + g_tab, 0, FB_BIG - g_tab);
+    hex("0001 0003 0000 0001 0000 0020 0000 00000000");
+    at(32);
+    hex("0003 0001 0001 0000  0014 FFDF 0001");
+    at(196608);
+    return hex("0001 0002  0000 4000 4000  C000 C000 0000");
+}
+
+# GDEF with nothing but its store, over two regions: the one that peaks at 900 and the one at 100.
+fn gdef(): i64 {
+    if (o_gdef == 13) { return gdef_as_store(); }
+    if (o_gdef == 9) { return gdef_wide(0, 0); }
+    if (o_gdef == 10) { return gdef_wide(1, 0); }
+    if (o_gdef == 12) { return gdef_wide(0, 32768); }
+    tab(REKHA_TAG_GDEF);
+    var head = "0001 0003";
+    if (o_gdef == 2) { head = "0001 0002"; }
+    if (o_gdef == 3) { head = "0002 0003"; }
+    if (o_gdef == 8) { head = "0001 0004"; }
+    hex(head);
+    hex("0000 0000 0000 0000 0000");
+    var off = "00000012";
+    if (o_gdef == 5) { off = "00000000"; }
+    if (o_gdef == 6) { off = "00000F00"; }
+    hex(off);
+    if (o_gdef == 11) {                                 # the regions first, a row last
+        hex("0001 00000010 0002 00000020 0000002E  0001 0002  0000 4000 4000  C000 C000 0000");
+        hex("0003 0001 0001 0000  0014 FFDF 0001");
+        return hex("0001 0002 0002 0000 0001  000A FFE2");
+    }
+    hex("0001 0000002C 0002 00000010 0000001E");
+    hex("0003 0001 0001 0000  0014 FFDF 0001");          # outer 0: +20, -33, +1 at wght 900
+    hex("0001 0002 0002 0000 0001  000A FFE2");          # outer 1: +10 at 900, -30 at 100
+    if (o_gdef == 7) { return hex("0002 0001  0000 4000 4000 0000 0000 0000"); }
+    hex("0001 0002  0000 4000 4000  C000 C000 0000");
+    if (o_gdef == 4) { g_at = g_tab + 17; }
+    return 0;
+}
+
+fn advance(g): i64 {
+    if (g < 2) { return 500 + g * 100; }
+    if (g == 2) { return 300; }
+    return 1002 - g;
+}
+
+fn bearing(g): i64 {
+    if (g < 2) { return 10 + g * 10; }
+    if (g == 2) { return 7; }
+    return 33;
+}
+
+var g_f = 0;
+var g_len = 0;
+
+fn openf(): i64 {
+    memset(FB, 0, FB_CAP);
+    SQUARE = "0001 0032 0000 01C2 0064 0003 0000 01010101 0032 0190 0000 FE70 0000 0000 0064 0000";
+    g_ntab = 0;
+    g_at = DIR;
+    var g = 0;
+    tab(REKHA_TAG_HEAD); at(18); w16(1000); at(50); w16(1); at(54);
+    tab(REKHA_TAG_MAXP); w32(0x00010000); w16(NG);
+    tab(REKHA_TAG_HHEA); at(34);
+    var nhm = NG;
+    if (o_hmtx == 2) { nhm = 5; }
+    w16(nhm);
+    if (o_hmtx != 0) {
+        tab(REKHA_TAG_HMTX);
+        while (g < NG) {
+            if (g < nhm) { w16(advance(g)); }
+            w16(bearing(g));
+            g = g + 1;
+        }
+    }
+    if (o_vert != 0) { tab(REKHA_TAG_VHEA); at(34); w16(5); }
+    if (o_vert == 1 || o_vert > 2) {
+        tab(REKHA_TAG_VMTX);                            # five advances, 1000 to 1040; the last is everyone's after
+        g = 0;
+        while (g < NG) {
+            if (g < 5) { w16(1000 + g * 10); }
+            w16(0);
+            g = g + 1;
+        }
+        if (o_vert == 3) { g_at = g_tab + 12; }
+        if (o_vert == 4) { g_at = g_tab + 10; }
+    }
+    tab(REKHA_TAG_LOCA); at((NG + 1) * 4);
+    var loca = g_tab;
+    tab(REKHA_TAG_GLYF);
+    records(loca, g_tab, 0);
+    if (o_axis != 0) {
+        tab(0x66766172);                                # fvar: wght 100, 400, 900
+        hex("0001 0000 0010 0002 0001 0014 0000 0008  77676874 00640000 01900000 03840000 0000 0100");
+    }
+    if (o_gvar != 0) {
+        tab(0x67766172);
+        hex("0001 0000 0001 0001 0000006C 0015 0001 00000070");
+        at(108); hex("4000");
+        at(112);
+        records(g_tab + 20, g_tab + 112, 1);
+        if (o_gvar == 2) { pu16(g_tab + 112 + rekha_rd_u32(FB, g_tab + 24) + 4, 0x0FFF); }
+    }
+    if (o_hvar != 0) { side(REKHA_TAG_HVAR, 20, o_hvar); }
+    if (o_vvar != 0) { side(REKHA_TAG_VVAR, 24, 0); }
+    if (o_kern == 1 || o_kern == 3) { gpos(); }
+    if (o_kern == 3) { g_at = g_at - 1; }
+    if (o_kern == 2) { tab(REKHA_TAG_KERN); hex("0000 0001 0000 0014 0001 0001 0006 0000 0000 0001 0002 FFD3"); }
+    if (o_gdef != 0) { gdef(); }
+    if (o_after != 0) {                                 # a table after GDEF, which is a byte shorter than it was
+        tab(0x7A7A7A7A);
+        w32(0);
+        var len = 12 + (g_ntab - 2) * 16 + 12;
+        pu32(len, rekha_rd_u32(FB, len) - 1);
+    }
+    tab_end();
+    pu32(0, 0x00010000);
+    pu16(4, g_ntab);
+    g_len = g_at;
+    g_f = rekha_font_open(FB, g_len);
+    return check(g_f != 0, 1);
+}
+
+fn wght(v): i64 { return check(rekha_var_set_axis(g_f, 0, v * 65536), 1); }
+
+# One glyph's three answers, all with REKHA_OK.
+fn drawn(g, w, h, r): i64 {
+    check(rekha_advance_width_resolved(g_f, g), w);
+    check(rekha_font_error(g_f), REKHA_OK);
+    check(rekha_advance_height_resolved(g_f, g), h);
+    check(rekha_font_error(g_f), REKHA_OK);
+    check(rekha_right_side_bearing(g_f, g), r);
+    return check(rekha_font_error(g_f), REKHA_OK);
+}
+
+# All three refuse glyph `g` with `code` and `detail`.
+fn refused(g, code, detail): i64 {
+    check(rekha_advance_width_resolved(g_f, g), 0);
+    check(rekha_font_error(g_f), code);
+    check(is(rekha_font_error_detail(g_f), detail), 1);
+    check(rekha_advance_height_resolved(g_f, g), 0);
+    check(rekha_font_error(g_f), code);
+    check(is(rekha_font_error_detail(g_f), detail), 1);
+    check(rekha_right_side_bearing(g_f, g), 0);
+    check(rekha_font_error(g_f), code);
+    return check(is(rekha_font_error_detail(g_f), detail), 1);
+}
+
+# For every glyph: the metrics refuse what rekha_load_glyph refuses, with its code and detail, and where it loads the
+# bearing is the advance less the outline's right edge.
+fn as_loaded(): i64 {
+    var g = 0;
+    while (g < NG) {
+        var o = rekha_load_glyph(g_f, g);
+        var code = rekha_font_error(g_f);
+        var detail = rekha_font_error_detail(g_f);
+        var w = rekha_advance_width_resolved(g_f, g);
+        check(rekha_font_error(g_f), code);
+        check(rekha_font_error_detail(g_f), detail);
+        var r = rekha_right_side_bearing(g_f, g);
+        check(rekha_font_error(g_f), code);
+        check(rekha_font_error_detail(g_f), detail);
+        var n = rekha_outline_n_points(o);
+        if (code == REKHA_OK && n > 0) {
+            var edge = load64(rekha_outline_xs(o));
+            var i = 1;
+            while (i < n) {
+                if (load64(rekha_outline_xs(o) + i * 8) > edge) { edge = load64(rekha_outline_xs(o) + i * 8); }
+                i = i + 1;
+            }
+            check(r, w - edge);
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+# ── A) the default place: whose metrics ─────────────────────────
+fn t_default(): i64 {
+    g_group = "A default";
+    opts();
+    openf();
+    drawn(0, 500, 1000, 390);                           # its origin at x 0: 500 - 110
+    drawn(1, 600, 1010, 180);                           # 600 - (20 + 450 - 50)
+    drawn(2, 300, 1020, 293);                           # blank: 300 - 7
+    # ⛔ glyph 1's metrics, not its own 999: its origin at 50 - 20, its end at 630; the edge 550
+    check(rekha_advance_width(g_f, 3), 999);
+    drawn(3, 600, 1010, 80);
+    drawn(4, 500, 1000, 50);                            # two components lend, and the LAST one's stand: glyph 0's
+    drawn(5, 600, 1010, 80);                            # through glyph 3
+    drawn(6, 996, 1040, 523);                           # nobody lends: its own, from 10 - 33
+    drawn(8, 300, 1020, 293);                           # a blank glyph lends
+    drawn(11, 991, 1040, 958);                          # no contours is blank whatever box the header claims
+    drawn(13, 984, 1040, 551);                          # five levels down: glyph 18's
+    drawn(18, 984, 1040, 551);                          # 984 - (33 + 450 - 50)
+    drawn(19, 600, 1010, 180);                          # the last of 63 components
+    # the readers that stay hmtx's and vmtx's own say what they said
+    check(rekha_advance_width(g_f, 4), 998);
+    check(rekha_advance_height(g_f, 3), 1030);
+    as_loaded();
+    # past numberOfHMetrics every advance is the last one's, 998, and the bearings stand alone
+    o_hmtx = 2;
+    openf();
+    drawn(3, 600, 1010, 80);
+    drawn(6, 998, 1040, 525);                           # 998 - (33 + 450 - 10)
+    drawn(11, 998, 1040, 965);
+    return as_loaded();
+}
+
+# ── B) the refusals ────────────────────────────
+fn t_codes(): i64 {
+    g_group = "B codes";
+    check(rekha_advance_width_resolved(0, 1), 0);
+    check(rekha_advance_height_resolved(0, 1), 0);
+    check(rekha_right_side_bearing(0, 1), 0);
+    check(rekha_kern_pair_varied(0, 1, 2), 0);
+    opts();
+    openf();
+    refused(0 - 1, REKHA_ERR_OTHER, "glyph id");
+    refused(NG, REKHA_ERR_OTHER, "glyph id");           # ⛔ where hmtx's reader hands out the last record's
+    check(rekha_advance_width(g_f, NG), 1002 - (NG - 1));
+    refused(7, REKHA_ERR_OOM, "glyph load cap");        # inside itself
+    refused(9, REKHA_ERR_TRUNCATED, "component");
+    refused(10, REKHA_ERR_TRUNCATED, "glyf header");
+    refused(12, REKHA_ERR_OOM, "glyph load cap");       # six levels
+    refused(20, REKHA_ERR_OOM, "glyph load cap");       # 65 loads
+    drawn(1, 600, 1010, 180);                           # and a refusal does not stick
+    o_vert = 0;
+    openf();
+    check(rekha_advance_height_resolved(g_f, 1), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_NO_TABLE);
+    check(is(rekha_font_error_detail(g_f), "vhea"), 1);
+    check(rekha_advance_width_resolved(g_f, 1), 600);
+    o_vert = 2;
+    openf();
+    check(rekha_advance_height_resolved(g_f, 1), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_NO_TABLE);
+    check(is(rekha_font_error_detail(g_f), "vmtx"), 1);
+    o_vert = 3;                                         # 12 bytes hold three records
+    openf();
+    check(rekha_advance_height_resolved(g_f, 2), 1020);
+    check(rekha_font_error(g_f), REKHA_OK);
+    check(rekha_advance_height_resolved(g_f, 6), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_TRUNCATED);
+    check(is(rekha_font_error_detail(g_f), "vmtx"), 1);
+    o_vert = 4;                                         # the third record's bearing is not there: nor is the record
+    openf();
+    check(rekha_advance_height_resolved(g_f, 1), 1010);
+    check(rekha_advance_height_resolved(g_f, 2), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_TRUNCATED);
+    opts();
+    o_hmtx = 0;
+    openf();
+    check(rekha_advance_width_resolved(g_f, 3), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_NO_TABLE);
+    check(is(rekha_font_error_detail(g_f), "hmtx"), 1);
+    check(rekha_right_side_bearing(g_f, 3), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_NO_TABLE);
+    return check(is(rekha_font_error_detail(g_f), "hmtx"), 1);
+}
+
+# ── C) a varied face without HVAR or VVAR: the phantom points ──────────────
+fn t_phantoms(): i64 {
+    g_group = "C phantoms";
+    opts();
+    openf();
+    wght(900);
+    # glyph 1: left +11, right +50, top +7, bottom -20. Its points go to 480, from an origin at 30 + 11
+    drawn(1, 639, 1037, 200);
+    drawn(2, 330, 1020, 323);                           # blank, and its advance varies: 300 + 30, less 7
+    drawn(3, 639, 1037, 100);                           # ⛔ glyph 1's four points, and never its own +500
+    drawn(5, 639, 1037, 100);
+    drawn(6, 1036, 1040, 533);                          # its own: 996 + 40, less 480 + 23
+    drawn(0, 0, 0, 0 - 110);                            # 500 - 600 and 1000 - 1200: never below 0
+    check(rekha_advance_width(g_f, 1), 600);            # hmtx's reader knows nothing of it
+    check(rekha_advance_height(g_f, 1), 1010);
+    as_loaded();
+    # ⛔ ROUNDED ONCE: 5.5 and 25 are 19.5 apart, which is 20. Rounded each first, 6 and 25, it would be 19
+    wght(650);
+    check(rekha_advance_width_resolved(g_f, 1), 620);
+    check(rekha_advance_height_resolved(g_f, 1), 1024);  # 3.5 and -10: 13.5
+    check(rekha_advance_width_resolved(g_f, 0), 200);
+    check(rekha_advance_height_resolved(g_f, 0), 400);
+    as_loaded();
+    wght(100);                                          # nothing of gvar's peaks there
+    drawn(1, 600, 1010, 180);
+    drawn(0, 500, 1000, 390);
+    wght(400);
+    drawn(1, 600, 1010, 180);
+    # ⭐ the points are counted only where gvar needs their number: a glyph of 5,001 has its default advance
+    var span: i64[2];
+    rekha_glyf_span(g_f, 18, &span);
+    pu16(load64(&span) + 10, 5000);
+    check(rekha_advance_width_resolved(g_f, 13), 984);
+    check(rekha_font_error(g_f), REKHA_OK);
+    wght(900);
+    refused(13, REKHA_ERR_OOM, "point cap");
+    # a malformed record is refused as the loader refuses it, and only for the glyph it is
+    o_gvar = 2;
+    openf();
+    wght(900);
+    rekha_load_glyph(g_f, 1);
+    var code = rekha_font_error(g_f);
+    check(code != REKHA_OK, 1);
+    refused(1, code, "gvar");
+    refused(5, code, "gvar");
+    drawn(2, 330, 1020, 323);
+    wght(400);
+    drawn(1, 600, 1010, 180);                           # the default place needs no gvar
+    # ⛔ a point may be named again and again, and its deltas add up: past 2^20 units the glyph is refused
+    o_gvar = 3;
+    openf();
+    wght(900);
+    var g = 13;                                         # 13 takes 18's metrics
+    while (g < 19) {
+        check(rekha_advance_width_resolved(g_f, g), 0);
+        check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+        check(is(rekha_font_error_detail(g_f), "gvar"), 1);
+        check(rekha_right_side_bearing(g_f, g), 0);
+        check(rekha_font_error(g_f), REKHA_ERR_BAD_GLYF);
+        check(rekha_advance_height_resolved(g_f, g), 1040);              # its heights it does not move
+        g = g + 5;
+    }
+    o_gvar = 4;
+    openf();
+    wght(900);
+    check(rekha_advance_width_resolved(g_f, 18), 984 + 32 * 32767);
+    check(rekha_font_error(g_f), REKHA_OK);
+    # and a face with axes and no gvar keeps its default
+    o_gvar = 0;
+    openf();
+    wght(900);
+    return drawn(1, 600, 1010, 180);
+}
+
+# ── D) HVAR and VVAR ─────────────────────────────
+fn t_hvar(): i64 {
+    g_group = "D HVAR";
+    opts();
+    o_hvar = 1;
+    o_vvar = 1;
+    openf();
+    drawn(3, 600, 1010, 80);
+    wght(900);
+    # ⛔ with the table, gvar's phantoms say nothing: 600 + 60, never 639
+    # ⛔ the rsb row is the glyph's OWN, the bearing it moves the one it is drawn with
+    drawn(0, 500, 1000, 365);                           # 390 - 25
+    drawn(1, 660, 1070, 195);                           # 180 + 15
+    drawn(3, 660, 1070, 95);                            # 80 + 15: a row the outline does not bear out, and it stands
+    drawn(4, 500, 1000, 65);                            # glyph 0's advance, which does not move; 50 + 15
+    drawn(2, 360, 1080, 308);
+    wght(650);
+    check(rekha_right_side_bearing(g_f, 0), 378);       # -12.5 is -12
+    check(rekha_advance_width_resolved(g_f, 3), 630);
+    # one table without the other
+    o_vvar = 0;
+    openf();
+    wght(900);
+    drawn(1, 660, 1037, 195);
+    o_hvar = 0;
+    o_vvar = 1;
+    openf();
+    wght(900);
+    drawn(1, 639, 1070, 200);
+    # ⛔ HVAR and no rsb map, and one that cannot be read: the outline's. 660 - (480 - 30), the origin unmoved
+    o_vvar = 0;
+    o_hvar = 2;
+    openf();
+    wght(900);
+    check(rekha_right_side_bearing(g_f, 1), 210);
+    as_loaded();
+    while (o_hvar < 5) {                                # ⛔ nor one that names a row which is not there
+        o_hvar = o_hvar + 1;
+        openf();
+        wght(900);
+        check(rekha_right_side_bearing(g_f, 1), 210);
+        as_loaded();
+    }
+    o_hvar = 6;                                         # "does not vary" is an answer: the default's 180
+    openf();
+    wght(900);
+    drawn(1, 660, 1037, 180);
+    return drawn(0, 500, 0, 390);
+}
+
+# ── E) kerning that follows the axes ─────────────────────────
+fn kerns(p12, p13, p15, p21): i64 {
+    check(rekha_kern_pair_varied(g_f, 1, 2), p12);
+    check(rekha_kern_pair_varied(g_f, 1, 3), p13);
+    check(rekha_kern_pair_varied(g_f, 1, 5), p15);
+    check(rekha_kern_pair_varied(g_f, 2, 1), p21);
+    # the frozen calls stay at the default instance, wherever the axes are
+    check(rekha_kern_pair(g_f, 1, 2), 0 - 45);
+    check(rekha_gpos_kern_pair(g_f, 1, 2), 0 - 45);
+    check(rekha_kern_pair(g_f, 2, 1), 7);
+    return check(rekha_kern_pair_varied(g_f, 1, 4), 0);
+}
+
+fn t_kern(): i64 {
+    g_group = "E kern";
+    opts();
+    o_kern = 1;
+    o_gdef = 1;
+    openf();
+    kerns(0 - 45, 0 - 50, 0, 7);
+    wght(900);
+    kerns(0 - 15, 0 - 50, 2, 0 - 26);                   # -40 + 20 and -5 + 10
+    wght(650);
+    # ⛔ EACH VALUE ROUNDED BY ITSELF, half up: (1, 5) is 0.5 twice, and 2; (2, 1) is 7 - 16.5, and -9
+    kerns(0 - 30, 0 - 50, 2, 0 - 9);
+    wght(100);
+    kerns(0 - 75, 0 - 50, 0, 7);                        # -40 and -5 - 30
+    wght(400);
+    kerns(0 - 45, 0 - 50, 0, 7);
+    # what the first device slot may hold instead: only (1, 2)'s +20 goes
+    o_dev = 1;
+    while (o_dev < 5) {
+        openf();
+        wght(900);
+        kerns(0 - 35, 0 - 50, 2, 0 - 26);
+        o_dev = o_dev + 1;
+    }
+    # a device table that GPOS's declared length cuts is not there: (1, 5) keeps the first lookup's +1
+    o_dev = 0;
+    o_kern = 3;
+    openf();
+    wght(900);
+    kerns(0 - 15, 0 - 50, 1, 0 - 26);
+    o_kern = 1;
+    # a store that is not one: the default instance's kern, everywhere
+    o_dev = 0;
+    o_gdef = 0;
+    while (o_gdef < 8) {
+        if (o_gdef != 1) {
+            openf();
+            wght(900);
+            kerns(0 - 45, 0 - 50, 0, 7);
+        }
+        o_gdef = o_gdef + 1;
+    }
+    openf();                                            # ⛔ minor 4: a minor may only add, so 1.3's fields stand
+    wght(900);
+    kerns(0 - 15, 0 - 50, 2, 0 - 26);
+    # ⛔ what one pair may add up: 32,768 region deltas over its lookups. One more, as (1, 2) then has, and it keeps
+    # its default kern whole, the first lookup's delta too; (1, 5) stays at 32,768, and (2, 1) at half of it
+    o_gdef = 9;
+    openf();
+    wght(900);
+    kerns(0 - 15, 0 - 50, 2, 0 - 26);
+    o_gdef = 10;
+    openf();
+    check(load64(g_f + 848) != 0, 1);
+    wght(900);
+    kerns(0 - 45, 0 - 50, 2, 0 - 26);
+    o_gdef = 12;                                        # a NULL subtable adds up nothing, and spends nothing
+    openf();
+    wght(900);
+    kerns(0 - 35, 0 - 50, 0, 7);
+    o_gdef = 13;                                        # ⛔ no store, however much the header looks like one
+    openf();
+    check(load64(g_f + 848), 0);
+    wght(900);
+    kerns(0 - 45, 0 - 50, 0, 7);
+    # ⛔ GDEF ends where its directory entry says, not where the file does: its last row is cut, then its region list
+    o_gdef = 11;
+    openf();
+    wght(900);
+    kerns(0 - 15, 0 - 50, 2, 0 - 26);
+    o_after = 1;
+    openf();
+    wght(900);
+    kerns(0 - 25, 0 - 50, 2, 0 - 26);
+    o_gdef = 1;
+    openf();
+    check(load64(g_f + 848), 0);
+    wght(900);
+    kerns(0 - 45, 0 - 50, 0, 7);
+    o_after = 0;
+    # no axes, no store
+    o_axis = 0;
+    o_gvar = 0;
+    openf();
+    check(load64(g_f + 848), 0);
+    kerns(0 - 45, 0 - 50, 0, 7);
+    # the legacy table has no variation, and stays the source for a font without GPOS
+    opts();
+    o_kern = 2;
+    o_gdef = 1;
+    openf();
+    check(load64(g_f + 848), 0);
+    wght(900);
+    check(rekha_kern_pair_varied(g_f, 1, 2), 0 - 45);
+    check(rekha_kern_pair_varied(g_f, 2, 1), 0);
+    # it sets no code, as no kerning call does
+    rekha_advance_width_resolved(g_f, 9);
+    rekha_kern_pair_varied(g_f, 1, 2);
+    return check(rekha_font_error(g_f), REKHA_ERR_TRUNCATED);
+}
+
+# ── F) what each allocates ───────────────────────────
+var g_calls = 0;
+
+fn counting(n): i64 {
+    g_calls = g_calls + 1;
+    return alloc(n);
+}
+
+fn refusing(n): i64 { return 0; }
+
+# How many blocks the four calls take for glyph 1, as one number: width, height, bearing, kern.
+fn blocks(): i64 {
+    var out = 0;
+    var k = 0;
+    sd_alloc_set(&counting);
+    while (k < 4) {
+        g_calls = 0;
+        if (k == 0) { rekha_advance_width_resolved(g_f, 1); }
+        if (k == 1) { rekha_advance_height_resolved(g_f, 1); }
+        if (k == 2) { rekha_right_side_bearing(g_f, 1); }
+        if (k == 3) { rekha_kern_pair_varied(g_f, 1, 2); }
+        out = out * 10;
+        if (g_calls > 0) { out = out + 1; }
+        k = k + 1;
+    }
+    sd_alloc_set(0);
+    return out;
+}
+
+fn t_alloc(): i64 {
+    g_group = "F allocations";
+    opts();
+    o_kern = 1;
+    o_gdef = 1;
+    openf();
+    check(blocks(), 1);                                 # a font's first kern lists its GPOS lookups, once
+    check(blocks(), 0);
+    wght(900);
+    check(blocks(), 10);                                # only the bearing, which loads the outline
+    sd_alloc_set(&refusing);
+    check(rekha_advance_width_resolved(g_f, 1), 639);
+    check(rekha_kern_pair_varied(g_f, 1, 2), 0 - 15);
+    check(rekha_right_side_bearing(g_f, 1), 0);
+    check(rekha_font_error(g_f), REKHA_ERR_OOM);
+    # a handle whose scratch is missing (white box): refused, never the default's
+    var sc = load64(g_f + 344);
+    store64(g_f + 344, 0);
+    refused(1, REKHA_ERR_OOM, "gvar scratch");
+    store64(g_f + 344, sc);
+    sd_alloc_set(0);
+    drawn(1, 639, 1037, 200);
+    o_hvar = 1;
+    openf();
+    wght(900);
+    rekha_kern_pair(g_f, 1, 2);
+    return check(blocks(), 0);                          # HVAR's map: no outline
+}
+
+# ── G) nothing outside the file is read ───────────────────────
+var g_gb = 0;
+
+fn guarded(len, fill): i64 {
+    var p = g_gb + 512;
+    memset(p - 256, fill, 256);
+    memcpy(p, FB, len);
+    memset(p + len, fill, 256);
+    return answers(p, len);
+}
+
+# The four calls' answers for the font at `p`, between two masters, folded into one number.
+fn answers(p, len): i64 {
+    var f = rekha_font_open(p, len);
+    if (f == 0) { return 1; }
+    rekha_var_set_axis(f, 0, 725 * 65536);
+    var h = 0;
+    var g = 0 - 1;
+    while (g <= NG) {
+        h = (h ^ rekha_advance_width_resolved(f, g)) * 0x100000001b3;
+        h = (h ^ rekha_font_error(f)) * 0x100000001b3;
+        h = (h ^ rekha_advance_height_resolved(f, g)) * 0x100000001b3;
+        h = (h ^ rekha_font_error(f)) * 0x100000001b3;
+        h = (h ^ rekha_right_side_bearing(f, g)) * 0x100000001b3;
+        h = (h ^ rekha_font_error(f)) * 0x100000001b3;
+        h = (h ^ rekha_kern_pair_varied(f, 1, g)) * 0x100000001b3;
+        g = g + 1;
+    }
+    return (h ^ rekha_kern_pair_varied(f, 2, 1)) * 0x100000001b3;
+}
+
+fn t_guard(): i64 {
+    g_group = "G guard";
+    opts();
+    o_kern = 1;
+    o_gdef = 1;
+    o_vvar = 1;
+    openf();                                            # the store of the kerns is the file's last table
+    check(g_len < FB_CAP, 1);
+    check(guarded(g_len, 0xA5), guarded(g_len, 0x5A));
+    var bad = 0;
+    var cut = 0;
+    while (cut < g_len) {
+        if (guarded(cut, 0xA5) != guarded(cut, 0x5A)) { bad = bad + 1; }
+        cut = cut + 1;
+    }
+    check(bad, 0);
+    # ⛔ every byte of GPOS and GDEF, one bit at a time
+    bad = 0;
+    cut = g_len - 80 - 256;                             # GDEF is 78 bytes and two of padding, GPOS 256
+    check(rekha_rd_u32(FB, cut), 0x00010000);
+    while (cut < g_len) {
+        var b = 0;
+        while (b < 8) {
+            var old = load8(FB + cut);
+            store8(FB + cut, old ^ (1 << b));
+            if (guarded(g_len, 0xA5) != guarded(g_len, 0x5A)) { bad = bad + 1; }
+            store8(FB + cut, old);
+            b = b + 1;
+        }
+        cut = cut + 1;
+    }
+    return check(bad, 0);
+}
+
+# ── H) a guard page ──────────────────────────────
+# ⭐ A bound that only protects a READ shows in no answer, nor between two fills: what is read past the end is refused
+# by the next rule. Here the font ends where a page does, the next page is unmapped, and such a read kills the suite.
+# The last table of each font is cut at every length, its directory entry with it: GDEF, GPOS, HVAR, VVAR.
+fn t_page(): i64 {
+    g_group = "H guard page";
+    var map = mmap_anon(FB_CAP + 4096);
+    check(map > 0, 1);
+    if (map <= 0) { return 0; }
+    check(cyr_munmap(map + FB_CAP, 4096), 0);
+    var last = 0;
+    var seen = 0;
+    while (last < 4) {
+        opts();
+        if (last < 2) { o_kern = 1; }
+        if (last == 0) { o_gdef = 1; }
+        if (last == 2) { o_hvar = 1; }
+        if (last == 3) { o_vvar = 1; }
+        openf();
+        var ent = 12 + (g_ntab - 1) * 16;
+        var off = rekha_rd_u32(FB, ent + 8);
+        var cut = rekha_rd_u32(FB, ent + 12);
+        while (cut >= 0) {
+            pu32(ent + 12, cut);
+            memcpy(map + FB_CAP - off - cut, FB, off + cut);
+            answers(map + FB_CAP - off - cut, off + cut);
+            seen = seen + 1;
+            cut = cut - 1;
+        }
+        last = last + 1;
+    }
+    return check(seen, 79 + 257 + 71 + 75);             # one more than each table has bytes
+}
+
+fn main(): i64 {
+    alloc_init();
+    FB = alloc(FB_BIG);
+    g_gb = alloc(FB_CAP + 1024);
+    t_default();
+    t_codes();
+    t_phantoms();
+    t_hvar();
+    t_kern();
+    t_alloc();
+    t_guard();
+    t_page();
+    if (g_fails == 0) {
+        var ok = "resolved_test: PASS (drawn advances, right side bearings, kerning along the axes; ";
+        syscall(1, 1, ok, strlen(ok));
+        fmt_int(g_n);
+        syscall(1, 1, " checks)\n", 9);
+    }
+    if (g_fails > 255) { return 255; }                  # the exit status keeps 8 bits: 256 would pass
+    return g_fails;
+}
+
+var exit_code = main();
+syscall(60, exit_code);

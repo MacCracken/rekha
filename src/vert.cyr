@@ -137,7 +137,7 @@ public fn rekha_num_v_metrics(font): i64 {
 # there is no VVAR, no axis is set, or anything about the store refuses.
 fn rekha_vvar_delta(font, gid, moff): i64 {
     if (font == 0) { return 0; }
-    return rekha_row_delta(font, REKHA_IVS_VVAR, gid, moff);
+    return rekha_row_delta(font, REKHA_IVS_VVAR, gid, moff, 0);
 }
 
 # @public — `gid`'s advance height, in design units, varying through VVAR. 0 when the font has no

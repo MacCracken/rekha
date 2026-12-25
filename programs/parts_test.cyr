@@ -457,13 +457,17 @@ fn t_deltas(): i64 {
 # ================================================================
 # small readers
 # ================================================================
-# A PairPos subtable of its own: whether it has the pair (l, r), and the kern
+# A PairPos subtable of its own: whether it has the pair (l, r), and the kern when it has; `out` is left alone if not
 fn pairpos_is(s, l, r, ok, want): i64 {
     bytes(s);
     memset(g_buf + g_len, 0, 200);
     p16(58, 2); p16(60, 2); p16(62, 1);
+    store64(g_out, 77);
+    store64(g_out + 8, 77);
     check(rekha_gpos_pairpos(g_font, 0, l, r, g_len + 200, g_out), ok);
-    return check(load64(g_out), want);
+    if (ok == 0) { want = 77; }
+    check(load64(g_out), want);
+    return check(load64(g_out + 8), 77 - ok * 77);
 }
 
 fn t_pairpos(): i64 {
@@ -483,7 +487,17 @@ fn t_pairpos(): i64 {
     return pairpos_is("0001 000C 0000 0000 0001 0012 0001 0001 0001 0001 000C", 1, 12, 1, 0);
 }
 
-fn at_xadv(end): i64 { return rekha_gpos_xadv(g_font, 0, 5, end); }
+fn at_xadv(end): i64 {
+    rekha_gpos_value(g_font, 0, 0x45, 100, end, g_out);
+    return load64(g_out) + load64(g_out + 8);
+}
+
+# A value record of format `vf`: its XAdvance, and where its device table is when offsets count from 100
+fn value_is(vf, adv, dev): i64 {
+    rekha_gpos_value(g_font, 0, vf, 100, g_len, g_out);
+    check(load64(g_out), adv);
+    return check(load64(g_out + 8), dev);
+}
 fn at_seg(end): i64 {
     store64(g_font + 136, end);
     return rekha_cmap_f4_seg(g_font, 0, 2, 0, 0x42);
@@ -521,13 +535,23 @@ fn vpair_is(gid, tsb, height): i64 {
 
 fn t_small(): i64 {
     g_sec = "value record";
-    bytes("0001 0002 0003");
-    check(rekha_gpos_xadv(g_font, 0, 4, 6), 1);
-    check(rekha_gpos_xadv(g_font, 0, 5, 6), 2);        # after an x placement, a y placement, both
-    check(rekha_gpos_xadv(g_font, 0, 6, 6), 2);
-    check(rekha_gpos_xadv(g_font, 0, 7, 6), 3);
-    check(rekha_gpos_xadv(g_font, 0, 3, 6), 0);
-    g_len = 4;
+    bytes("0001 0002 0003 0004 0005 0006 0007 0008");
+    value_is(4, 1, 0);
+    value_is(5, 2, 0);                                 # after an x placement, a y placement, both
+    value_is(6, 2, 0);
+    value_is(7, 3, 0);
+    value_is(3, 0, 0);
+    value_is(0x40, 0, 101);                            # 1.3.0: its device table, after whatever is before it
+    value_is(0x44, 1, 102);
+    value_is(0x4D, 2, 104);
+    value_is(0x74, 1, 104);
+    value_is(0x7F, 3, 107);
+    value_is(0xFF, 3, 107);
+    value_is(0xB7, 3, 0);                              # the other three devices are not the advance's
+    bytes("0001 0002 0000");                           # a NULL offset is no device
+    value_is(0x45, 2, 0);
+    bytes("0001 0002 0009");
+    value_is(0x45, 2, 109);
     cuts(&at_xadv, 0);
 
     g_sec = "cmap segment";

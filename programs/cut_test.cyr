@@ -159,6 +159,9 @@ fn ask_all(): i64 {
     ask(1, &rekha_var_instance_ps_name_id, 0);
     ask(1, &rekha_advance_height, 0);
     ask(1, &rekha_top_side_bearing, 0);
+    ask(1, &rekha_advance_width_resolved, 0);
+    ask(1, &rekha_advance_height_resolved, 0);
+    ask(1, &rekha_right_side_bearing, 0);
     ask(1, &rekha_vert_origin_y, 0);
     ask(2, &rekha_char_advance_fx, 0);
     ask(2, &rekha_char_advance_px, 0);
@@ -166,6 +169,7 @@ fn ask_all(): i64 {
     ask(2, &rekha_gpos_kern_pair, 0);
     ask(2, &rekha_char_kern, 0);
     ask(2, &rekha_kern_pair, 0);
+    ask(2, &rekha_kern_pair_varied, 0);
     ask(2, &rekha_kern_table_pair, 0);
     ask(2, &rekha_glyph_advance_fx, 0);
     ask(2, &rekha_glyph_advance_px, 0);
@@ -262,6 +266,13 @@ fn ct_glyphs(f, hc): i64 {
         hb_fold(rekha_left_side_bearing(f, g));
         hb_fold(rekha_advance_height(f, g));
         hb_fold(rekha_top_side_bearing(f, g));
+        hb_fold(rekha_advance_width_resolved(f, g));
+        hb_fold(rekha_font_error(f));
+        hb_fold(rekha_advance_height_resolved(f, g));
+        hb_fold(rekha_font_error(f));
+        hb_fold(rekha_right_side_bearing(f, g));
+        hb_fold(rekha_font_error(f));
+        hb_fold(rekha_kern_pair_varied(f, 1, g));
         hb_fold(rekha_vert_origin_y(f, g));
         hb_fold(rekha_hvar_lsb_delta(f, g));
         hb_hint(hc, g);
@@ -601,8 +612,6 @@ fn ct_refusals(name, kind, len): i64 {
 # ================================================================
 var MT_TAG_STAT = 0x53544154;
 var MT_TAG_GASP = 0x67617370;
-var MT_TAG_VHEA = 0x76686561;
-var MT_TAG_VMTX = 0x766D7478;
 var MT_TAG_VORG = 0x564F5247;
 var MT_TAG_VVAR = 0x56564152;
 var MORE_NG = 6;
@@ -861,6 +870,12 @@ fn main(): i64 {
     ct_fields("gvar", len);
     ct_refusals("gvar", CT_SFNT, len);
     memcpy(sf, g_seed, len);
+    g_phantom = 1;                                     # its advances in gvar (1.3.0)
+    var lph = seed_tt(g_seed);
+    g_phantom = 0;
+    ct_cuts("phantom", lph);
+    ct_fields("phantom", lph);
+    ct_refusals("phantom", CT_SFNT, lph);
     len = woff_build(sf, g_seed, 1);
     ct_refusals("woff", CT_WOFF, len);
     g_brotli = 1;

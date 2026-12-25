@@ -359,6 +359,13 @@ fn hb_gid(f, hc, gid): i64 {
     hb_fold(rekha_left_side_bearing(f, gid));
     hb_fold(rekha_glyph_advance_px(f, gid, 16));
     hb_fold(rekha_glyph_advance_fx(f, gid, 37));
+    # the metrics the glyph is drawn with (1.3.0). The bearing may load it, in the pool hb_reset takes back
+    hb_fold(rekha_advance_width_resolved(f, gid));
+    hb_fold(rekha_font_error(f));
+    hb_fold(rekha_advance_height_resolved(f, gid));
+    hb_fold(rekha_font_error(f));
+    hb_fold(rekha_right_side_bearing(f, gid));
+    hb_fold(rekha_font_error(f));
     var sp: i64[2];
     var has = rekha_glyf_span(f, gid, &sp);
     hb_fold(has);

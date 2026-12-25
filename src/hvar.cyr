@@ -5,8 +5,8 @@
 # `hmtx` in design units and consulted no variation store. This is that store:
 #
 #   HVAR — per-glyph advance widths (and side bearings). An ItemVariationStore plus up to three
-#          DeltaSetIndexMaps, one per metric. rekha reads the ADVANCE map and the LSB map (0.8.2,
-#          rekha_hvar_lsb_delta); the rsb map is not read.
+#          DeltaSetIndexMaps, one per metric. rekha reads all three: the ADVANCE map, the LSB map (0.8.2,
+#          rekha_hvar_lsb_delta) and the RSB map (1.3.0, rekha_right_side_bearing, src/metrics.cyr).
 #   MVAR — font-wide metrics, one ValueRecord per four-byte tag. rekha reads every tag in the table
 #          below (the OS/2, post and hhea fields it has a reader for).
 #
@@ -33,10 +33,10 @@
 #   - a DeltaSetIndexMap with a reserved entryFormat bit set;
 #   - at open, a store whose subtables ask for more region indexes than REKHA_IVS_WALK allows (1.2.6);
 #   - an MVAR valueRecordSize below 8, or a record array past the table.
-# ⚠ HVAR's rsb map is NOT read, nor checked: rekha publishes no right-side-bearing
-# accessor for it to vary. The lsb map IS read since v0.8.2, by `rekha_hvar_lsb_delta` for
-# `rekha_left_side_bearing` (src/sfnt.cyr) only: the hinted loader's left phantom point keeps the
-# UNVARIED lsb, as FreeType's TrueType driver does (ref2143/ttdriver.c leaves lsb_adjust unset).
+# ⚠ Neither side-bearing map is checked at open: each is held to the table when a glyph is looked up in it.
+# The lsb map is read by `rekha_hvar_lsb_delta` for `rekha_left_side_bearing` (src/sfnt.cyr) only: the hinted
+# loader's left phantom point keeps the UNVARIED lsb, as FreeType's TrueType driver does (ref2143/ttdriver.c leaves
+# lsb_adjust unset).
 
 var REKHA_TAG_HVAR = 0x48564152;   # 'HVAR'
 var REKHA_TAG_MVAR = 0x4D564152;   # 'MVAR'
@@ -156,6 +156,15 @@ fn rekha_ivs_delta(buf, ivs, ivend, outer, inner, scal, out): i64 {
     return 1;
 }
 
+# How many regions a row of subtable `outer` adds up, 0 when there is no such subtable. ⚠ Only for a store
+# rekha_ivs_ok accepted, which held every subtable's header to the table.
+fn rekha_ivs_regions(buf, ivs, outer): i64 {
+    if (outer >= rekha_rd_u16(buf, ivs + 6)) { return 0; }
+    var off = rekha_rd_u32(buf, ivs + 8 + outer * 4);
+    if (off == 0) { return 0; }
+    return rekha_rd_u16(buf, ivs + off + 4);
+}
+
 # A DeltaSetIndexMap lookup: `idx` -> out[0] = outer, out[1] = inner. Returns 1, or 0 on refusal.
 # ⛔ An index past mapCount takes the LAST entry, which is the spec's rule and not a clamp of
 # convenience: a font maps its first N glyphs explicitly and lets every later one share the tail.
@@ -212,7 +221,7 @@ fn rekha_dsim(font, map, end, idx, out): i64 {
 # ⛔ AND THE WALK HAS AN ALLOWANCE (1.2.6). Nothing makes the subtable offsets differ, so 65,535 of them could
 # name one subtable of 32,767 indexes: a 328 KB font, 641 bytes compressed, took 16.6 s to open, and three
 # times that with HVAR, VVAR and MVAR over the same bytes. The cmap walk was given one in 1.2.0. Subtables that
-# do not overlap spend at most half the table's length, and the largest real store asks for 47.
+# do not overlap spend at most half the table's length, and the largest store of a measured face asks for 158.
 var REKHA_IVS_WALK = 1048576;                 # region indexes one store may have checked, past its length
 
 fn rekha_ivs_ok(f, ivs, end): i64 {
@@ -337,7 +346,7 @@ fn rekha_hvar_resolve(f): i64 {
 # advance is its default, which is the right answer and not a guess.
 public fn rekha_hvar_advance_delta(font, gid): i64 {
     if (font == 0) { return 0; }
-    return rekha_row_delta(font, REKHA_IVS_HVAR, gid, 8);
+    return rekha_row_delta(font, REKHA_IVS_HVAR, gid, 8, 0);
 }
 
 # One delta for `gid` from HVAR or VVAR (`k`: REKHA_IVS_HVAR, _VVAR), through the map its header names at
@@ -346,7 +355,10 @@ public fn rekha_hvar_advance_delta(font, gid): i64 {
 # side-bearing and vertical-origin variation data are optional and, when present, NEED a map — so a NULL one
 # means that metric does not vary. VVAR, from 0.6.7 to 1.1.1, applied the advance rows to the tsb and the
 # origin instead (1.1.2 audit).
-fn rekha_row_delta(font, k, gid, moff): i64 {
+# `said`, unless it is 0, gets a 1 when the table did say it, and is left alone when the 0 is for want of a map or a
+# row that can be read (1.3.0; rekha_right_side_bearing then measures the glyph instead). ⭐ The row 0xFFFF of the
+# subtable 0xFFFF is the format's own way to say that an item does not vary.
+fn rekha_row_delta(font, k, gid, moff, said): i64 {
     var t = load64(font + 416 + k * 240);               # +416 HVAR, +656 VVAR, and each table's end after it
     if (t == 0 || gid < 0) { return 0; }
     var end = load64(font + 424 + k * 240);
@@ -364,7 +376,10 @@ fn rekha_row_delta(font, k, gid, moff): i64 {
     }
     var d: i64[1];
     var sc = rekha_metric_scalars(font, k);
-    if (rekha_ivs_delta(buf, ivs, end, load64(&pair), load64(&pair + 8), sc, &d) == 0) { return 0; }
+    if (rekha_ivs_delta(buf, ivs, end, load64(&pair), load64(&pair + 8), sc, &d) == 0) {
+        if (load64(&pair) != 0xFFFF || load64(&pair + 8) != 0xFFFF) { return 0; }
+    }
+    if (said != 0) { store64(said, 1); }
     return load64(&d);
 }
 
@@ -380,7 +395,7 @@ fn rekha_row_delta(font, k, gid, moff): i64 {
 # Pinned in docs/development/roadmap.md.
 public fn rekha_hvar_lsb_delta(font, gid): i64 {
     if (font == 0) { return 0; }
-    return rekha_row_delta(font, REKHA_IVS_HVAR, gid, 12);
+    return rekha_row_delta(font, REKHA_IVS_HVAR, gid, 12, 0);
 }
 
 # @public — how much the font-wide metric `tag` moves at the current axis setting, in design units.

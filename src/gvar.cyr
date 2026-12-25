@@ -23,7 +23,8 @@
 # ⚠ EVERY GLYPH HAS FOUR PHANTOM POINTS past its real ones — the two side bearings and the two
 # vertical ones — and a tuple's deltas cover them too. rekha decodes them (a tuple that names them
 # must still be read to the end); `rekha_gvar_apply` applies only the real points, because phantom
-# deltas are METRICS variations and the unhinted advance readers carry `HVAR` / `MVAR` instead. The
+# deltas are METRICS variations and the O(1) advance readers carry `HVAR` / `MVAR` instead
+# (rekha_advance_width_resolved, src/metrics.cyr, reads them on a face without HVAR: 1.3.0). The
 # one the unhinted loader needs is the LEFT phantom's, which moves the outline's origin:
 # `rekha_gvar_origin_delta` hands it over after an apply (1.2.2).
 # `rekha_gvar_apply_n` lets a caller whose arrays hold the four phantoms too — the hinted loader in
@@ -321,6 +322,9 @@ fn rekha_gvar_apply(font, gid, xs, ys, np, nc, eps): i64 {
 # the outline alone (rekha_gvar_apply), np + 4 when xs / ys carry the four phantom points after the
 # outline and the caller wants their deltas too. Interpolation stays on the np real points of the
 # nc contours; a phantom point is in no contour and only an explicitly named delta reaches it.
+# ⭐ The sum covers all np + 4 whatever is applied, and stays in the scratch until the next call: the origin
+# (rekha_gvar_origin_delta) and the resolved advances (src/metrics.cyr) read the phantoms there. With nc and napply
+# 0 no point is needed, xs and ys may be 0, and the phantoms are all it works out.
 fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     if (rekha_var_live(font) == 0) { return 0; }
     var gvar = load64(font + 336);
@@ -366,9 +370,6 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     var total = np + 4;                                  # the four phantom points ride along
     if (total > REKHA_GVAR_SCRATCH) { return 0; }
     if (napply > total) { napply = total; }
-    # The left phantom's x is summed whatever the caller applies: rekha_gvar_origin_delta reads it.
-    var nacc = napply;
-    if (nacc < np + 1) { nacc = np + 1; }
     var sc = rekha_gvar_scratch(font);
     if (sc == 0) { return 0 - 1; }
     var dx = sc;
@@ -379,7 +380,7 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
     var accy = sc + REKHA_GVAR_SCRATCH * 57;
     var wk = sc + REKHA_GVAR_SCRATCH * REKHA_GVAR_UNITS;
     var z = 0;
-    while (z < nacc) {
+    while (z < total) {
         store64(accx + z * 8, 0);
         store64(accy + z * 8, 0);
         z = z + 1;
@@ -503,7 +504,7 @@ fn rekha_gvar_apply_n(font, gid, xs, ys, np, nc, eps, napply): i64 {
                 }
             }
             i = 0;
-            while (i < nacc) {
+            while (i < total) {
                 store64(accx + i * 8, load64(accx + i * 8) + load64(dx + i * 8));
                 store64(accy + i * 8, load64(accy + i * 8) + load64(dy + i * 8));
                 i = i + 1;

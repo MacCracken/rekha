@@ -329,6 +329,13 @@ def load_glyph(face, ppem, gid, flags):
     return points, tags, ends, slot.advance.x
 
 
+def load_flags(face, gid, flags):
+    """FT_Load_Glyph with exactly `flags` and no size requested: the caller reads face.rec.glyph (1.3.0)."""
+    rc = _LIB.FT_Load_Glyph(face.handle, gid, flags)
+    if rc:
+        raise FTError("FT_Load_Glyph(gid %d, flags 0x%x)" % (gid, flags), rc)
+
+
 def hinted(face, ppem, gid, hint=True, pedantic=False):
     """(points, tags, advance) of glyph `gid` at `ppem`: hinted by the classic interpreter unless
     hint=False; with pedantic=True every instruction FreeType would otherwise skip silently
